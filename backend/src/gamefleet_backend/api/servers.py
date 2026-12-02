@@ -18,6 +18,7 @@ from gamefleet_backend.models.compose_info import ComposeFile, ComposeFileUpdate
 from gamefleet_backend.models.config_info import ConfigInfo, FileCheck, FileContent, FileUpdate, FileWritten, SettingsUpdate
 from gamefleet_backend.models.container_info import HostStats
 from gamefleet_backend.models.game_server_type import GAME_CATALOG, GameServerType, QueryProtocol
+from gamefleet_backend.models.player_info import PlayerChange, PlayerLists
 from gamefleet_backend.models.server_info import LiveServerInfo
 from gamefleet_backend.services.backup_service import (
     BackupError, BackupInfo, BackupJob, World, backup_service, plan_upload,
@@ -29,6 +30,7 @@ from gamefleet_backend.services.docker_service import DockerUnavailable, docker_
 from gamefleet_backend.services.game_server_service import GameServerService
 from gamefleet_backend.services.live_server_info_service import LiveServerInfoService
 from gamefleet_backend.services.modpack_service import manual_fields
+from gamefleet_backend.services.player_service import player_service
 
 
 router = APIRouter()
@@ -574,6 +576,32 @@ async def update_config_file(server_id: str, body: FileUpdate,
     server = await _docker_server(server_id, service)
     try:
         return await config_service.write(server, body.path, body.content)
+    except (ConfigError, DockerUnavailable, docker.errors.DockerException) as exc:
+        raise _config_error(exc)
+
+
+# ---- player lists (Minecraft Java, login required) --------------------------------------------------------
+
+@router.get('/{server_id}/players', response_model=PlayerLists, operation_id="getPlayerLists", dependencies=LOGIN)
+async def get_player_lists(server_id: str, service: GameServerService = Depends(get_game_server_service)):
+    """Whitelist, operators and bans as the server keeps them, and what the container does to them on start."""
+    server = await _docker_server(server_id, service)
+    try:
+        return await player_service.lists(server)
+    except (ConfigError, DockerUnavailable, docker.errors.DockerException) as exc:
+        raise _config_error(exc)
+
+
+@router.post('/{server_id}/players', response_model=PlayerLists, operation_id="changePlayerList", dependencies=LOGIN)
+async def change_player_list(server_id: str, body: PlayerChange,
+                             service: GameServerService = Depends(get_game_server_service)):
+    """Add or remove a player: through the server console while it runs (applies at once), else in the file."""
+    server = await _docker_server(server_id, service)
+    job = backup_service.jobs.get(server_id)
+    if job and job.finished_at is None:
+        raise HTTPException(status_code=409, detail=f"A {job.action} is running; wait until it has finished.")
+    try:
+        return await player_service.change(server, body.list, body.action, body.name)
     except (ConfigError, DockerUnavailable, docker.errors.DockerException) as exc:
         raise _config_error(exc)
 

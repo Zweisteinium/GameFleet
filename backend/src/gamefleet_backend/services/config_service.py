@@ -566,6 +566,8 @@ class ConfigService:
                 owner, _, mode = (await run(_STAT, F=path)).strip().partition(" ")
                 uid, _, gid = owner.partition(":")
                 mode_bits = int(mode or "644", 8) if (mode or "").isdigit() else 0o644
+                # A new file takes the folder's mode: config files never need its execute bits.
+                mode_bits &= 0o666
                 buf = io.BytesIO()
                 payload = content.encode()
                 with tarfile.open(fileobj=buf, mode="w") as tar:

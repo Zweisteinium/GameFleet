@@ -28,3 +28,23 @@ def test_container_needs_same_path_mount():
 
 def test_read_only_mount():
     assert "read-only" in mount_problem("/opt", [bind("/opt", "/opt", rw=False)], True)
+
+
+def test_offline_uuid_matches_java():
+    from gamefleet_backend.services.player_service import offline_uuid
+    # UUID.nameUUIDFromBytes("OfflinePlayer:Notch".getBytes(UTF_8)) in Java
+    assert offline_uuid("Notch") == "b50ad385-829d-3141-a216-7e7d7539ba7f"
+
+
+def test_player_list_warnings():
+    from gamefleet_backend.services.player_service import list_warnings
+    assert list_warnings({}) == []
+    assert list_warnings({"WHITELIST": "a,b", "EXISTING_WHITELIST_FILE": "SKIP"}) == []
+    [merge] = list_warnings({"WHITELIST": "a,b"})
+    assert "added to the whitelist again" in merge
+    [sync] = list_warnings({"OPS": "a", "EXISTING_OPS_FILE": "SYNCHRONIZE"})
+    assert sync.startswith("OPS in the container replaces ops.json")
+    [legacy] = list_warnings({"WHITELIST": "a", "OVERRIDE_WHITELIST": "true"})
+    assert "replaces whitelist.json" in legacy
+    [from_file] = list_warnings({"WHITELIST_FILE": "/extra/wl.json"})
+    assert from_file.startswith("WHITELIST_FILE in the container replaces whitelist.json")

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { apiError } from '$lib/errors';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, type Snippet } from 'svelte';
 	import { api } from '$lib/api/ApiService';
@@ -67,6 +67,7 @@
 	type TabRoute =
 		| '/server/[id]'
 		| '/server/[id]/settings'
+		| '/server/[id]/players'
 		| '/server/[id]/mods'
 		| '/server/[id]/backups'
 		| '/server/[id]/files';
@@ -76,6 +77,9 @@
 			{ route: '/server/[id]', label: 'Overview', icon: 'activity' }
 		];
 		if (admin) list.push({ route: '/server/[id]/settings', label: 'Settings', icon: 'sliders' });
+		// Whitelist, operators and bans: the files of a Minecraft (Java) server.
+		if (admin && server?.game === 'minecraft')
+			list.push({ route: '/server/[id]/players', label: 'Players', icon: 'user-check' });
 		if (liveInfo?.mods?.length)
 			list.push({
 				route: '/server/[id]/mods',
@@ -95,6 +99,25 @@
 	function prefetchTab(route: TabRoute) {
 		if (route === '/server/[id]/settings' || route === '/server/[id]/files')
 			prefetchServerFiles(serverId);
+	}
+
+	// The tabs keep the scroll position (data-sveltekit-noscroll), but a new tab often renders shorter at first
+	// (a skeleton, or nothing while it loads) and the browser then pulls the page up. Hold the tab area tall
+	// enough to keep the position; the hold shrinks as the page is scrolled up and is moot once the tab is
+	// taller by itself.
+	let tabArea = $state<HTMLElement>();
+	let hold = $state(0);
+	const needed = () =>
+		tabArea ? Math.max(0, Math.ceil(window.innerHeight - tabArea.getBoundingClientRect().top)) : 0;
+
+	beforeNavigate(({ to }) => {
+		if (to?.params?.id !== serverId) hold = 0;
+		else if (to.route.id !== page.route.id && tabs.some((tab) => tab.route === to.route.id))
+			hold = needed();
+	});
+
+	function releaseHold() {
+		if (hold) hold = Math.min(hold, needed());
 	}
 
 	async function fetchServerData() {
@@ -246,6 +269,7 @@
 <svelte:head>
 	<title>{server ? server.name : 'Server'} · GameFleet</title>
 </svelte:head>
+<svelte:window onscroll={releaseHold} />
 
 <div class="pt-4">
 	<a href={resolve('/main')} class="btn-ghost -ml-2.5 h-8 px-2.5 text-sm">
@@ -418,7 +442,9 @@
 			</nav>
 		{/if}
 
-		{@render children()}
+		<div bind:this={tabArea} style:min-height={hold ? `${hold}px` : undefined}>
+			{@render children()}
+		</div>
 	</div>
 {/if}
 

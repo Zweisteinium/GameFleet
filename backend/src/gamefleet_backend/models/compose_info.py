@@ -18,6 +18,11 @@ class ComposeSetting(SettingSpec):
     # The .env file the value is kept in, when the compose file only refers to it as ${VAR}.
     env_file: Optional[str] = None
     is_set: bool = False  # for secrets, whose value is not sent: whether one is set
+    in_compose: bool = False  # the variable is set (maybe empty): the image rewrites its file key on every start
+    file_key: Optional[str] = None  # the settings-file key the variable writes, if it mirrors one
+    # The file holds another value than compose sets (changed in game or by hand) and the next start would
+    # put the compose value back. Not set while the variable itself waits for a recreate (pending).
+    drift: bool = False
 
 
 class ComposeInfo(BaseModel):

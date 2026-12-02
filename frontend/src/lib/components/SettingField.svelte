@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import MotdEditor from './MotdEditor.svelte';
 	import Icon from './Icon.svelte';
 
@@ -20,6 +21,10 @@
 		multiline?: boolean;
 		/** A Minecraft MOTD: § code buttons and the rendered text below the field. */
 		motd?: boolean;
+		/** Where the value lives (compose, server.properties), as a small tag after the label. */
+		source?: { label: string; title: string } | null;
+		/** More content under the field (the in-game drift box). */
+		extra?: Snippet;
 		onchange: (value: string | number | boolean) => void;
 	}
 
@@ -36,11 +41,22 @@
 		placeholder = '',
 		multiline = false,
 		motd = false,
+		source = null,
+		extra,
 		onchange
 	}: Props = $props();
 
 	const numeric = $derived(type === 'int' || type === 'float');
 </script>
+
+{#snippet tag()}
+	{#if source}
+		<span
+			class="border-line text-ink-3 rounded border px-1.5 font-mono text-[10px] leading-4 font-normal"
+			title={source.title}>{source.label}</span
+		>
+	{/if}
+{/snippet}
 
 <div class="min-w-0 {multiline || motd ? 'sm:col-span-2' : ''}">
 	{#if type === 'bool'}
@@ -54,7 +70,8 @@
 			/>
 			<span>
 				<span class="inline-flex items-center gap-2"
-					>{label}{#if edited}<span class="h-1.5 w-1.5 rounded-full bg-accent"></span>{/if}</span
+					>{label}{#if edited}<span class="h-1.5 w-1.5 rounded-full bg-accent"></span>{/if}{@render
+						tag()}</span
 				>
 				{#if description}<span class="hint block">{description}</span>{/if}
 			</span>
@@ -63,6 +80,7 @@
 		<label class="label flex items-center gap-2" for={id}>
 			{label}
 			{#if edited}<span class="h-1.5 w-1.5 rounded-full bg-accent"></span>{/if}
+			{@render tag()}
 		</label>
 		{#if type === 'enum'}
 			<div class="relative">
@@ -135,4 +153,5 @@
 	{/if}
 	{#if note}<p class="hint mt-1">{note}</p>{/if}
 	{#if description && type !== 'bool'}<p class="hint mt-1">{description}</p>{/if}
+	{@render extra?.()}
 </div>

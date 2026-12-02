@@ -73,7 +73,8 @@ Then open http://localhost:3000. Visitors see the servers you mark as public, an
 - Two-factor sign-in: password plus a code from an authenticator app, with recovery codes and "sign out everywhere"
 - Game servers in Docker on the same host are recognised automatically: start, stop, restart, CPU, memory and disk usage
 - Deploy new servers from a template: Minecraft Java and Bedrock, Factorio, Valheim and Satisfactory
-- Edit server settings in a form (`server.properties`, Factorio's server settings) or any config file in a raw editor
+- Edit server settings in one form that writes each value where it lives (compose file or `server.properties`), and any config file in an editor with syntax highlighting and checks
+- Minecraft whitelist, operators and bans, applied through the server console while it runs
 - Modpack detection for Minecraft (Modrinth, CurseForge, FTB, GTNH)
 - Restore from the backups your servers already make, or from an uploaded file
 - Create new servers in a few clicks: Minecraft with Modrinth and CurseForge modpacks, written as plain compose projects you can still edit by hand
@@ -103,9 +104,16 @@ With the Docker socket mounted, GameFleet looks at every container on the host a
 
 ## Settings
 
-Servers in Docker get a **Settings** panel with the important options as a form: for Minecraft the `server.properties` keys such as MOTD, difficulty, game mode, PvP, whitelist and view distance, for Factorio the `server-settings.json` values. Anything else is reachable through **Edit file**, a raw editor for the known config files of each game (ops and whitelist, Paper and Spigot configs, Factorio map settings, Valheim admin lists, Satisfactory ini files). Changes are written to the container and apply on the next start; the panel offers the restart.
+Servers in Docker get a **Settings** tab with the important options as one form: for Minecraft the `server.properties` keys such as MOTD, difficulty, game mode, PvP, whitelist and view distance plus the image's own options (version, memory), for Factorio the `server-settings.json` values. Each field is tagged with where its value lives and is saved there:
 
-Settings that the container sets from its environment (itzg's `MOTD`, `MAX_PLAYERS` and the like) are shown but locked, because the image rewrites them on every start. Change those in the compose file.
+- `compose`: the variable in the compose file (itzg's `MOTD`, `MAX_PLAYERS`, ...). The image writes it into `server.properties` on every start, so it wins; it applies when the container is recreated (Restart does that).
+- `server.properties` (or the game's ini or json file): kept across starts, and in-game commands change it too; it applies on the next start.
+
+When a key that compose sets has another value in the file, it was changed in game (for example `/whitelist on`) and the next start would undo it. The field then offers to keep the game's value (written into compose), to hand the key over to the file (the variable is removed, so in-game changes stick), or to ignore it.
+
+**Players** (Minecraft Java) edits the whitelist, operators and bans. `whitelist.json`, `ops.json` and `banned-players.json` are the source of truth: while the server runs, changes go through its console (`rcon-cli`) and apply at once; while it is stopped, the files are edited directly (UUIDs from Mojang, or derived from the name for offline-mode servers). It warns when `WHITELIST` or `OPS` in the compose file would rewrite the lists on start.
+
+**Files** opens the known config files of each game (compose file, ops and whitelist, Paper and Spigot configs, Factorio map settings, Satisfactory and ARK ini files) in an editor with line numbers and highlighting for YAML, JSON, properties and ini. The backend checks the text while you type and marks the line and column of a problem; broken JSON or YAML is not saved. Tab indents, Ctrl+/ comments lines out, Ctrl+S saves.
 
 ## Backups
 

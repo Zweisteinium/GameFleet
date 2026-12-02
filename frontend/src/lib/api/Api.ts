@@ -350,6 +350,18 @@ export interface ComposeSetting {
 	 * @default false
 	 */
 	is_set?: boolean;
+	/**
+	 * In Compose
+	 * @default false
+	 */
+	in_compose?: boolean;
+	/** File Key */
+	file_key?: string | null;
+	/**
+	 * Drift
+	 * @default false
+	 */
+	drift?: boolean;
 }
 
 /** ComposeUpdate */
@@ -1143,6 +1155,74 @@ export interface Option {
 	hint?: string | null;
 }
 
+/** PlayerChange */
+export interface PlayerChange {
+	/** List */
+	list: 'whitelist' | 'ops' | 'banned';
+	/** Action */
+	action: 'add' | 'remove';
+	/**
+	 * Name
+	 * @pattern ^[A-Za-z0-9_]{1,16}$
+	 */
+	name: string;
+}
+
+/** PlayerEntry */
+export interface PlayerEntry {
+	/** Name */
+	name: string;
+	/** Uuid */
+	uuid?: string | null;
+	/** Level */
+	level?: number | null;
+	/** Reason */
+	reason?: string | null;
+	/** Created */
+	created?: string | null;
+	/** Expires */
+	expires?: string | null;
+}
+
+/**
+ * PlayerLists
+ * whitelist.json, ops.json and banned-players.json of a Minecraft (Java) server: the files are the
+ * source of truth, in-game commands and this page change the same lists.
+ */
+export interface PlayerLists {
+	/** Supported */
+	supported: boolean;
+	/** Reason */
+	reason?: string | null;
+	/**
+	 * Running
+	 * @default false
+	 */
+	running?: boolean;
+	/** Whitelist Enabled */
+	whitelist_enabled?: boolean | null;
+	/**
+	 * Whitelist
+	 * @default []
+	 */
+	whitelist?: PlayerEntry[];
+	/**
+	 * Ops
+	 * @default []
+	 */
+	ops?: PlayerEntry[];
+	/**
+	 * Banned
+	 * @default []
+	 */
+	banned?: PlayerEntry[];
+	/**
+	 * Warnings
+	 * @default []
+	 */
+	warnings?: string[];
+}
+
 /** PortBinding */
 export interface PortBinding {
 	/** Container Port */
@@ -1871,7 +1951,7 @@ export class HttpClient<SecurityDataType = unknown> {
 
 /**
  * @title Game Server Dashboard API
- * @version 2.5.0
+ * @version 2.6.0
  *
  * API for managing and monitoring game servers
  */
@@ -2637,6 +2717,44 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 		checkConfigFile: (serverId: string, data: FileUpdate, params: RequestParams = {}) =>
 			this.request<FileCheck, HTTPValidationError>({
 				path: `/api/servers/${serverId}/config/file/check`,
+				method: 'POST',
+				body: data,
+				secure: true,
+				type: ContentType.Json,
+				format: 'json',
+				...params
+			}),
+
+		/**
+		 * @description Whitelist, operators and bans as the server keeps them, and what the container does to them on start.
+		 *
+		 * @tags servers
+		 * @name GetPlayerLists
+		 * @summary Get Player Lists
+		 * @request GET:/api/servers/{server_id}/players
+		 * @secure
+		 */
+		getPlayerLists: (serverId: string, params: RequestParams = {}) =>
+			this.request<PlayerLists, HTTPValidationError>({
+				path: `/api/servers/${serverId}/players`,
+				method: 'GET',
+				secure: true,
+				format: 'json',
+				...params
+			}),
+
+		/**
+		 * @description Add or remove a player: through the server console while it runs (applies at once), else in the file.
+		 *
+		 * @tags servers
+		 * @name ChangePlayerList
+		 * @summary Change Player List
+		 * @request POST:/api/servers/{server_id}/players
+		 * @secure
+		 */
+		changePlayerList: (serverId: string, data: PlayerChange, params: RequestParams = {}) =>
+			this.request<PlayerLists, HTTPValidationError>({
+				path: `/api/servers/${serverId}/players`,
 				method: 'POST',
 				body: data,
 				secure: true,

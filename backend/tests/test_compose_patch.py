@@ -157,3 +157,21 @@ def test_specs_for_the_ark_image():
     assert envs[:2] == ["SESSION_NAME", "MAX_PLAYERS"]  # mirrored from GameUserSettings.ini
     assert {"SERVER_MAP", "SERVER_PASSWORD", "UPDATE_ON_START"} <= set(envs)
     assert next(o for o in offered if o.env == "ADMIN_PASSWORD").spec.type == "secret"
+
+
+def test_same_value_ignores_how_old_versions_write_values():
+    from gamefleet_backend.models.config_info import SettingSpec
+    from gamefleet_backend.services.compose_service import same_value
+
+    difficulty = SettingSpec(key="difficulty", label="Difficulty", type="enum",
+                             options=["peaceful", "easy", "normal", "hard"])
+    assert same_value(difficulty, "hard", "3")
+    assert same_value(difficulty, "Normal", "normal")
+    assert not same_value(difficulty, "hard", "normal")
+    flag = SettingSpec(key="white-list", label="Whitelist", type="bool")
+    assert same_value(flag, "TRUE", True)
+    assert not same_value(flag, False, True)
+    number = SettingSpec(key="max-players", label="Max players", type="int")
+    assert same_value(number, 20, "20.0")
+    text = SettingSpec(key="motd", label="MOTD", type="str")
+    assert same_value(text, "a\r\nb ", "a\nb")

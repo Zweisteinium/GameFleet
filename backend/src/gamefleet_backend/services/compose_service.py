@@ -470,6 +470,7 @@ class ComposeService:
                     locked[s.key] = s.locked
         except Exception as exc:  # the file view is a bonus here
             log.debug("No settings file for %s: %s", server.container_name, exc)
+        pending = await self.pending(project, attrs, resolved)
         settings = []
         for offered in specs_for(server, (attrs.get("Config") or {}).get("Image", "")):
             if not applies(offered, resolved):
@@ -492,14 +493,18 @@ class ComposeService:
             fields = spec.model_dump()
             if spec.type == "enum" and value and value not in spec.options:
                 fields["options"] = [*spec.options, value]  # a modded map or a value the list does not know
+            in_compose = resolved.get(env_name) is not None
+            file_value = file_values.get(file_key) if file_key else None
             settings.append(ComposeSetting(
                 **fields, env=env_name, value=None if spec.type == "secret" else _typed(spec, value),
-                readonly=readonly, env_file=env_file, is_set=bool(value),
-                file_value=file_values.get(file_key) if file_key else None,
+                readonly=readonly, env_file=env_file, is_set=bool(value), in_compose=in_compose,
+                file_key=file_key, file_value=file_value,
+                drift=bool(file_key and in_compose and file_value is not None and env_name not in pending
+                           and spec.type != "secret" and not same_value(spec, _typed(spec, value), file_value)),
                 multiline=env_name in MOTD_VARS, motd=env_name in MOTD_VARS and server.game == GameServerType.minecraft,
             ))
         return ComposeInfo(supported=True, file=project.file, project=project.name, service=project.service,
-                           settings=settings, pending=await self.pending(project, attrs, resolved))
+                           settings=settings, pending=pending)
 
     def _lock(self, server: GameServer) -> asyncio.Lock:
         return self._locks.setdefault(server.id, asyncio.Lock())
@@ -639,6 +644,28 @@ class ComposeService:
             project, _ = await self.project(server)
             await compose_cli(project, "up", "--detach", "--no-deps", "--no-build", project.service)
         docker_service.forget(server.container_name)
+
+
+def same_value(spec: SettingSpec, a: SettingScalar, b: SettingScalar) -> bool:
+    """Whether a compose value and a file value mean the same: old Minecraft versions write difficulty and
+    game mode as numbers, booleans and enums ignore case, numbers compare as numbers."""
+    def norm(value: SettingScalar) -> Any:
+        if value is None:
+            return None
+        if spec.type == "bool":
+            return value if isinstance(value, bool) else str(value).strip().lower() == "true"
+        if spec.type in ("int", "float"):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return str(value).strip()
+        text = str(value).replace("\r\n", "\n").strip()
+        if spec.type == "enum":
+            text = text.lower()
+            if text.isdigit() and int(text) < len(spec.options):
+                return spec.options[int(text)].lower()
+        return text
+    return norm(a) == norm(b)
 
 
 def _typed(spec: SettingSpec, value: Optional[str]) -> SettingScalar:
