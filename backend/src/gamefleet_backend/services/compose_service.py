@@ -1,26 +1,26 @@
 """Settings in a server's compose file: the `environment:` of its service, edited in place.
 
 Images such as itzg/minecraft-server write their settings files from the container environment on every start,
-so for a compose-run server the compose file is where a setting really lives. GameFleet finds the file through
-the labels Docker Compose puts on the container, reads it through the servers folder (mounted at the same path,
-see settings_service) and changes single lines, never re-serialising the document: hand-written files keep
-their comments, order and quoting. Every write is checked twice before it replaces the file: the patched text
-must parse to exactly the old document with only the intended variables changed, and `docker compose config`
-must accept it. The previous file is kept as `<file>.gamefleet-bak`. A change applies when the container is
-recreated (`docker compose up -d <service>`); until then the variable is reported as pending.
+so for a compose-run server the compose file is where a setting lives. The file is found through the labels
+Docker Compose puts on the container and read through the servers folder (mounted at the same path, see
+settings_service). Edits change single lines and never re-serialise, so hand-written files keep comments, order
+and quoting. Before a write replaces the file, the patched text must parse to the old document with only the
+intended variables changed, and `docker compose config` must accept it. The old file stays as
+`<file>.gamefleet-bak`. A change applies on recreate (`docker compose up -d <service>`), until then it is pending.
 
-A variable written as `NAME=${OTHER}` takes its value from the project's .env file. When .env holds OTHER on
-a single line, the form edits that line instead, checked the same way: `docker compose config` with the new
-file must give the old configuration with only the intended variables changed.
+A variable written as `NAME=${OTHER}` gets its value from the project's .env. When .env holds OTHER on a single
+line, the form edits that line instead, checked the same way: `docker compose config` with the new .env must
+give the old configuration with only the intended variables changed.
 """
 import asyncio
 import json
 import logging
 import os
 import re
-import shutil
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import yaml
 from ruamel.yaml import YAML
@@ -30,8 +30,9 @@ from gamefleet_backend.db.models.game_server import GameServer
 from gamefleet_backend.models.compose_info import ComposeFile, ComposeInfo, ComposeSetting
 from gamefleet_backend.models.config_info import FileCheck, SettingScalar, SettingSpec
 from gamefleet_backend.models.game_server_type import GameServerType
+from gamefleet_backend.models.template import TemplateVariable
 from gamefleet_backend.services import file_check
-from gamefleet_backend.services.config_service import LAYOUTS, ConfigError, config_service
+from gamefleet_backend.services.config_service import LAYOUTS, ConfigError, _s, config_service
 from gamefleet_backend.services.docker_service import docker_service
 from gamefleet_backend.services.template_service import templates
 
@@ -51,10 +52,10 @@ MOTD_VARS = {"MOTD"}
 
 
 class ComposeError(ConfigError):
-    """A problem with the compose file the user can act on; shown as is."""
+    """A problem with the compose file the user can act on. Shown as is."""
 
 
-@dataclass
+@dataclass(slots=True)
 class Project:
     name: str
     service: str
@@ -69,7 +70,7 @@ class Project:
     def dotenv(self) -> str:
         return os.path.join(self.working_dir, ".env")
 
-    def args(self, files: Optional[list[str]] = None, env_file: Optional[str] = None) -> list[str]:
+    def args(self, files: list[str] | None = None, env_file: str | None = None) -> list[str]:
         result = ["-p", self.name, "--project-directory", self.working_dir]
         for f in files or self.files:
             result += ["-f", f]
@@ -78,8 +79,8 @@ class Project:
         return result
 
 
-async def compose_cli(project: Project, *args: str, files: Optional[list[str]] = None,
-                      env_file: Optional[str] = None) -> str:
+async def compose_cli(project: Project, *args: str, files: list[str] | None = None,
+                      env_file: str | None = None) -> str:
     process = await asyncio.create_subprocess_exec(
         "docker", "compose", *project.args(files, env_file), *args, cwd=project.working_dir,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -91,9 +92,7 @@ async def compose_cli(project: Project, *args: str, files: Optional[list[str]] =
     return out.decode("utf-8", "replace")
 
 
-# ---- specs: which variables the form shows ----------------------------------------------------------------
-
-def _template_spec(variable) -> Optional[SettingSpec]:
+def _template_spec(variable: TemplateVariable) -> SettingSpec | None:
     kind = {"text": "str", "number": "int", "select": "enum", "boolean": "bool", "memory": "str"}.get(variable.type)
     if kind is None or not variable.settings:
         return None  # secrets and modpack pickers stay in the file
@@ -101,35 +100,31 @@ def _template_spec(variable) -> Optional[SettingSpec]:
                        options=[o.value for o in variable.options], group=variable.group or "General")
 
 
-def _e(env: str, label: str, type: str, description: str = "", options: tuple[str, ...] = (), group: str = "") -> SettingSpec:
-    return SettingSpec(key=env, label=label, type=type, description=description, options=list(options), group=group)
-
-
 # Images GameFleet has no template for, by the last two parts of the repository.
 IMAGE_SPECS: dict[str, tuple[SettingSpec, ...]] = {
     "hermsi/ark-server": (
-        _e("SERVER_MAP", "Map", "enum", "Each map keeps its own save.",
+        _s("SERVER_MAP", "Map", "enum", "Each map keeps its own save.",
            ("TheIsland", "TheCenter", "ScorchedEarth_P", "Ragnarok", "Aberration_P", "Extinction", "Valguero_P",
             "Genesis", "CrystalIsles", "Gen2", "LostIsland", "Fjordur"), "General"),
-        _e("SERVER_PASSWORD", "Join password", "secret", "Empty lets anyone join.", group="Access"),
-        _e("ADMIN_PASSWORD", "Admin password", "secret", "For enablecheats and RCON.", group="Access"),
-        _e("GAME_MOD_IDS", "Mods", "str", "Steam Workshop IDs, comma separated; installed on start.", group="Software"),
-        _e("UPDATE_ON_START", "Update on start", "bool", group="Updates and backups"),
-        _e("PRE_UPDATE_BACKUP", "Back up before updates", "bool", group="Updates and backups"),
-        _e("BACKUP_ON_STOP", "Back up on stop", "bool", group="Updates and backups"),
-        _e("WARN_ON_STOP", "Warn players before stopping", "bool", "Announces the shutdown in chat first.",
+        _s("SERVER_PASSWORD", "Join password", "secret", "Empty lets anyone join.", group="Access"),
+        _s("ADMIN_PASSWORD", "Admin password", "secret", "For enablecheats and RCON.", group="Access"),
+        _s("GAME_MOD_IDS", "Mods", "str", "Steam Workshop IDs, comma separated; installed on start.", group="Software"),
+        _s("UPDATE_ON_START", "Update on start", "bool", group="Updates and backups"),
+        _s("PRE_UPDATE_BACKUP", "Back up before updates", "bool", group="Updates and backups"),
+        _s("BACKUP_ON_STOP", "Back up on stop", "bool", group="Updates and backups"),
+        _s("WARN_ON_STOP", "Warn players before stopping", "bool", "Announces the shutdown in chat first.",
            group="Updates and backups"),
     ),
 }
 
 
-@dataclass
+@dataclass(slots=True)
 class Offered:
     env: str
     spec: SettingSpec
-    file_key: Optional[str] = None  # the settings-file key the variable writes, if any
-    show_if: Optional[dict[str, list[str]]] = None  # template condition on other variables
-    defaults: Optional[dict[str, str]] = None  # template defaults, to evaluate show_if for unset variables
+    file_key: str | None = None  # the settings-file key the variable writes, if any
+    show_if: dict[str, list[str]] | None = None  # template condition on other variables
+    defaults: dict[str, str] | None = None  # template defaults, to evaluate show_if for unset variables
 
 
 def specs_for(server: GameServer, image: str) -> list[Offered]:
@@ -165,16 +160,14 @@ def specs_for(server: GameServer, image: str) -> list[Offered]:
     return result
 
 
-def applies(offered: Offered, resolved: dict[str, Optional[str]]) -> bool:
+def applies(offered: Offered, resolved: dict[str, str | None]) -> bool:
     if not offered.show_if:
         return True
     current = {**(offered.defaults or {}), **{k: v for k, v in resolved.items() if v is not None}}
     return all(current.get(env) in allowed for env, allowed in offered.show_if.items())
 
 
-# ---- reading the file -------------------------------------------------------------------------------------
-
-def project_of(attrs: dict[str, Any]) -> Optional[Project]:
+def project_of(attrs: dict[str, Any]) -> Project | None:
     labels = (attrs.get("Config") or {}).get("Labels") or {}
     name, service = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
     working_dir = labels.get("com.docker.compose.project.working_dir")
@@ -185,8 +178,7 @@ def project_of(attrs: dict[str, Any]) -> Optional[Project]:
 
 
 def _load(text: str) -> Any:
-    loader = YAML(typ="rt")
-    return loader.load(text)
+    return YAML(typ="rt").load(text)
 
 
 def service_environment(document: Any, service: str) -> tuple[Any, Any]:
@@ -201,20 +193,20 @@ def service_environment(document: Any, service: str) -> tuple[Any, Any]:
     return node, env
 
 
-def raw_environment(env: Any) -> dict[str, Optional[str]]:
-    """Variables as written in the file (before interpolation); None for a bare `- NAME` pass-through."""
-    if env is None:
+def raw_environment(env: Any) -> dict[str, str | None]:
+    """Variables as written in the file (before interpolation). None for a bare `- NAME` pass-through."""
+    if not env:
         return {}
-    if isinstance(env, CommentedMap):
-        return {str(k): None if v is None else str(v) if not isinstance(v, bool) else str(v).lower() for k, v in env.items()}
-    result: dict[str, Optional[str]] = {}
+    if isinstance(env, dict):
+        return {str(k): None if v is None else str(v).lower() if isinstance(v, bool) else str(v) for k, v in env.items()}
+    result: dict[str, str | None] = {}
     for item in env:
         key, sep, value = str(item).partition("=")
         result[key] = value if sep else None
     return result
 
 
-def _scalar_end(line: str, start: int) -> Optional[int]:
+def _scalar_end(line: str, start: int) -> int | None:
     """End of the single-line scalar starting at `start`, or None when it continues on the next line."""
     if start >= len(line):
         return None
@@ -244,16 +236,16 @@ def _quote(value: str) -> str:
     return json.dumps(value.replace("$", "$$"), ensure_ascii=False)
 
 
-@dataclass
+@dataclass(slots=True)
 class Located:
     line: int  # 0-based line of the key (map) or item (list)
     start: int  # column where the value (map) or the item scalar (list) starts
     end: int
 
 
-def locate(lines: list[str], env: Any) -> dict[str, Optional[Located]]:
+def locate(lines: list[str], env: Any) -> dict[str, Located | None]:
     """Where each variable's value sits, None for values that span lines (not editable here)."""
-    found: dict[str, Optional[Located]] = {}
+    found: dict[str, Located | None] = {}
     if isinstance(env, CommentedMap):
         for key in env:
             key_line, _ = env.lc.key(key)
@@ -271,7 +263,7 @@ def locate(lines: list[str], env: Any) -> dict[str, Optional[Located]]:
     return found
 
 
-def patch(text: str, service: str, changes: dict[str, Optional[str]]) -> str:
+def patch(text: str, service: str, changes: dict[str, str | None]) -> str:
     """The compose text with the variables changed (None removes one), touching only their lines."""
     document = _load(text)
     node, env = service_environment(document, service)
@@ -302,7 +294,7 @@ def patch(text: str, service: str, changes: dict[str, Optional[str]]) -> str:
             if not all(places.values()):
                 raise ComposeError("Some variables span several lines; add new ones in the file.")
             last_line = max(p.line for p in places.values() if p)
-            if is_list:  # the item position points at the scalar; the dash sits two columns left
+            if is_list:  # the item position points at the scalar. The dash sits two columns left
                 prefix = " " * max(env.lc.item(0)[1] - 2, 0) + "- "
             else:
                 prefix = " " * env.lc.key(next(iter(env)))[1]
@@ -325,18 +317,15 @@ def patch(text: str, service: str, changes: dict[str, Optional[str]]) -> str:
     return "\n".join(lines)
 
 
-def check_patch(old: str, new: str, service: str, changes: dict[str, Optional[str]]) -> None:
+def check_patch(old: str, new: str, service: str, changes: dict[str, str | None]) -> None:
     """The patched file must be the old document with exactly these variables changed."""
     try:
         before, after = yaml.safe_load(old), yaml.safe_load(new)
     except yaml.YAMLError as exc:
         raise ComposeError(f"The change would break the YAML: {exc}")
 
-    def env_of(doc: Any) -> dict[str, Optional[str]]:
-        env = (((doc or {}).get("services") or {}).get(service) or {}).get("environment")
-        if isinstance(env, list):
-            return {str(i).partition("=")[0]: str(i).partition("=")[2] if "=" in str(i) else None for i in env}
-        return {str(k): None if v is None else str(v).lower() if isinstance(v, bool) else str(v) for k, v in (env or {}).items()}
+    def env_of(doc: Any) -> dict[str, str | None]:
+        return raw_environment((((doc or {}).get("services") or {}).get(service) or {}).get("environment"))
 
     expected = env_of(before)
     for key, value in changes.items():
@@ -352,9 +341,9 @@ def check_patch(old: str, new: str, service: str, changes: dict[str, Optional[st
         raise ComposeError("The change would touch more than the environment; nothing was written.")
 
 
-def dotenv_locate(text: str) -> dict[str, Optional[Located]]:
-    """Where each variable's value sits in a .env file; None when it spans lines or is defined twice."""
-    found: dict[str, Optional[Located]] = {}
+def dotenv_locate(text: str) -> dict[str, Located | None]:
+    """Where each variable's value sits in a .env file. None when it spans lines or is defined twice."""
+    found: dict[str, Located | None] = {}
     for index, line in enumerate(text.split("\n")):
         match = DOTENV_LINE.match(line)
         if not match:
@@ -398,12 +387,34 @@ def dotenv_patch(text: str, changes: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def _write_like(path: str, content: str, like: os.stat_result) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, like.st_mode & 0o777)
-    with os.fdopen(fd, "w") as file:
-        file.write(content)
-    if os.geteuid() == 0:
-        os.chown(path, like.st_uid, like.st_gid)
+def _write_like(path: str, data: bytes, like: os.stat_result) -> None:
+    """Write `path` with the owner and the exact mode of `like` (the umask would narrow it). A game that writes next
+    to its compose file could plant a symlink at `path`: O_NOFOLLOW and fchown keep the write on `path` itself."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with open(fd, "wb") as file:
+        if os.geteuid() == 0:
+            os.fchown(fd, like.st_uid, like.st_gid)
+        os.fchmod(fd, like.st_mode & 0o777)
+        file.write(data)
+
+
+def _keep_backup(path: str, like: os.stat_result) -> None:
+    with open(path, "rb") as file:
+        _write_like(path + ".gamefleet-bak", file.read(), like)
+
+
+async def _install(path: str, temp: str, content: str, validate: Callable[[], Awaitable[None]]) -> None:
+    """Write `content` to `temp` like `path`, validate it there, keep a backup of `path`, then swap it in."""
+    like = os.stat(path)
+    try:
+        await asyncio.to_thread(_write_like, temp, content.encode(), like)
+        await validate()
+        await asyncio.to_thread(_keep_backup, path, like)
+        os.replace(temp, path)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temp)
+    log.info("Updated %s (backup in %s.gamefleet-bak)", path, path)
 
 
 class ComposeService:
@@ -428,21 +439,19 @@ class ComposeService:
         with open(project.file, encoding="utf-8") as file:
             return file.read()
 
-    async def resolved(self, project: Project, files: Optional[list[str]] = None) -> dict[str, Optional[str]]:
+    async def resolved(self, project: Project, files: list[str] | None = None) -> dict[str, str | None]:
         """The service environment after interpolation and env_file, as compose hands it to Docker."""
         config = json.loads(await compose_cli(project, "config", "--format", "json", files=files))
         env = ((config.get("services") or {}).get(project.service) or {}).get("environment") or {}
         # `config` prints a valid compose file, so a literal $ comes back escaped as $$.
         return {k: None if v is None else str(v).replace("$$", "$") for k, v in env.items()}
 
-    async def pending(self, project: Project, attrs: dict[str, Any], resolved: dict[str, Optional[str]]) -> list[str]:
+    async def pending(self, project: Project, attrs: dict[str, Any], resolved: dict[str, str | None]) -> list[str]:
         container = dict(e.partition("=")[::2] for e in (attrs.get("Config") or {}).get("Env") or [])
         image_env: dict[str, str] = {}
-        try:
+        with suppress(Exception):  # image gone: compare what we can
             image = await docker_service.inspect_image(attrs.get("Image", ""))
             image_env = dict(e.partition("=")[::2] for e in (image.get("Config") or {}).get("Env") or [])
-        except Exception:  # image gone: compare what we can
-            pass
         changed = [k for k, v in resolved.items() if v is not None and container.get(k) != v]
         # Set in the container by an earlier version of the file, removed since.
         changed += [k for k, v in container.items() if k not in resolved and image_env.get(k) != v]
@@ -457,19 +466,9 @@ class ComposeService:
         _, env = service_environment(_load(text), project.service)
         raw = raw_environment(env)
         places = locate(text.split("\n"), env)
-        resolved = await self.resolved(project)
-        dotenv = await asyncio.to_thread(self._read_dotenv, project)
+        resolved, (file_values, locked), dotenv = await asyncio.gather(
+            self.resolved(project), self._file_settings(server), asyncio.to_thread(self._read_dotenv, project))
         dotenv_places = dotenv_locate(dotenv) if dotenv is not None else {}
-        # Current values of the settings file, and which keys are fixed because the world exists.
-        file_values: dict[str, SettingScalar] = {}
-        locked: dict[str, str] = {}
-        try:
-            for s in (await config_service.info(server)).settings:
-                file_values[s.key] = s.value
-                if s.locked:
-                    locked[s.key] = s.locked
-        except Exception as exc:  # the file view is a bonus here
-            log.debug("No settings file for %s: %s", server.container_name, exc)
         pending = await self.pending(project, attrs, resolved)
         settings = []
         for offered in specs_for(server, (attrs.get("Config") or {}).get("Image", "")):
@@ -477,8 +476,7 @@ class ComposeService:
                 continue
             env_name, spec, file_key = offered.env, offered.spec, offered.file_key
             value = resolved.get(env_name)
-            readonly = None
-            env_file = None
+            readonly = env_file = None
             reference = REFERENCE.match(raw.get(env_name) or "")
             if reference and dotenv_places.get(reference.group(1) or reference.group(2)):
                 env_file = project.dotenv
@@ -506,17 +504,26 @@ class ComposeService:
         return ComposeInfo(supported=True, file=project.file, project=project.name, service=project.service,
                            settings=settings, pending=pending)
 
+    @staticmethod
+    async def _file_settings(server: GameServer) -> tuple[dict[str, SettingScalar], dict[str, str]]:
+        """Values of the settings file, and the keys fixed because the world exists."""
+        try:
+            settings = (await config_service.info(server)).settings
+        except Exception as exc:  # the file view is a bonus here
+            log.debug("No settings file for %s: %s", server.container_name, exc)
+            return {}, {}
+        return {s.key: s.value for s in settings}, {s.key: s.locked for s in settings if s.locked}
+
     def _lock(self, server: GameServer) -> asyncio.Lock:
         return self._locks.setdefault(server.id, asyncio.Lock())
 
     async def update(self, server: GameServer, values: dict[str, SettingScalar]) -> ComposeInfo:
         async with self._lock(server):
-            project, attrs = await self.project(server)
+            project, _ = await self.project(server)
             current = {s.env: s for s in (await self.info(server)).settings}
-            unknown = set(values) - set(current)
-            if unknown:
+            if unknown := set(values) - set(current):
                 raise ComposeError(f"Not a setting of this server: {', '.join(sorted(unknown))}.")
-            changes: dict[str, Optional[str]] = {}
+            changes: dict[str, str | None] = {}
             dotenv_changes: dict[str, str] = {}  # .env variable -> value
             via_dotenv: dict[str, str] = {}  # service variable -> value, as it should come out
             text = await asyncio.to_thread(self._read, project)
@@ -540,17 +547,17 @@ class ComposeService:
                                     lambda old, new: check_patch(old, new, project.service, changes))
         return await self.info(server)
 
-    def _read_dotenv(self, project: Project) -> Optional[str]:
+    def _read_dotenv(self, project: Project) -> str | None:
         try:
             if os.path.getsize(project.dotenv) > MAX_DOTENV:
                 return None
             with open(project.dotenv, encoding="utf-8") as file:
                 return file.read()
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             return None
 
     async def _replace_dotenv(self, project: Project, changes: dict[str, str], expected: dict[str, str]) -> None:
-        """Patch .env; `docker compose config` with the new file must differ only in the expected variables."""
+        """Patch .env. `docker compose config` with the new file must differ only in the expected variables."""
         own = [name for name in changes if name.startswith(("COMPOSE_", "DOCKER_"))]
         if own:  # compose reads these itself (project name, ...): `config` with -p would not show the change
             raise ComposeError(f"{', '.join(own)} configures Docker Compose itself; change it in .env by hand.")
@@ -560,11 +567,9 @@ class ComposeService:
         new = dotenv_patch(old, changes)
         if new == old:
             return
-        folder = os.path.dirname(project.dotenv)
-        temp = os.path.join(folder, ".env.gamefleet-tmp")
-        like = os.stat(project.dotenv)
-        await asyncio.to_thread(_write_like, temp, new, like)
-        try:
+        temp = os.path.join(project.working_dir, ".env.gamefleet-tmp")
+
+        async def validate() -> None:
             before = json.loads(await compose_cli(project, "config", "--format", "json"))
             after = json.loads(await compose_cli(project, "config", "--format", "json", env_file=temp))
             env_before = before["services"][project.service].pop("environment", None) or {}
@@ -574,15 +579,7 @@ class ComposeService:
                 raise ComposeError("The change did not come out as intended; nothing was written. Edit .env by hand.")
             if before != after:
                 raise ComposeError("The variable is also used elsewhere in the compose file; change it in .env by hand.")
-            backup = project.dotenv + ".gamefleet-bak"
-            await asyncio.to_thread(shutil.copy2, project.dotenv, backup)
-            if os.geteuid() == 0:
-                os.chown(backup, like.st_uid, like.st_gid)
-            os.replace(temp, project.dotenv)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
-        log.info("Updated %s (backup in %s.gamefleet-bak)", project.dotenv, project.dotenv)
+        await _install(project.dotenv, temp, new, validate)
 
     async def read_file(self, server: GameServer) -> ComposeFile:
         project, _ = await self.project(server)
@@ -602,11 +599,11 @@ class ComposeService:
         return await self.read_file(server)
 
     async def check_file(self, server: GameServer, content: str) -> FileCheck:
-        """Problems of an edited compose file, as the editor marks them; the save runs `compose config` too."""
+        """Problems of an edited compose file, as the editor marks them. The save runs `compose config` too."""
         project, _ = await self.project(server)
         return FileCheck(problems=file_check.check("yaml", content, project.service))
 
-    async def _replace(self, project: Project, change, check) -> None:
+    async def _replace(self, project: Project, change: Callable[[str], str], check: Callable[[str, str], None]) -> None:
         """Write the changed file next to the old one, let compose validate it, keep a backup, swap it in."""
         old = await asyncio.to_thread(self._read, project)
         new = change(old)
@@ -615,21 +612,12 @@ class ComposeService:
         check(old, new)
         folder, name = os.path.split(project.file)
         temp = os.path.join(folder, f".{name}.gamefleet-tmp")
-        like = os.stat(project.file)
-        await asyncio.to_thread(_write_like, temp, new, like)
-        try:
+
+        async def validate() -> None:
             config = json.loads(await compose_cli(project, "config", "--format", "json", files=[temp]))
             if project.service not in (config.get("services") or {}):
                 raise ComposeError(f"The file no longer defines the service {project.service}.")
-            backup = project.file + ".gamefleet-bak"
-            await asyncio.to_thread(shutil.copy2, project.file, backup)
-            if os.geteuid() == 0:
-                os.chown(backup, like.st_uid, like.st_gid)
-            os.replace(temp, project.file)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
-        log.info("Updated %s (backup in %s.gamefleet-bak)", project.file, project.file)
+        await _install(project.file, temp, new, validate)
 
     async def has_pending(self, server: GameServer) -> bool:
         try:
@@ -657,7 +645,7 @@ def same_value(spec: SettingSpec, a: SettingScalar, b: SettingScalar) -> bool:
         if spec.type in ("int", "float"):
             try:
                 return float(value)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return str(value).strip()
         text = str(value).replace("\r\n", "\n").strip()
         if spec.type == "enum":
@@ -668,7 +656,7 @@ def same_value(spec: SettingSpec, a: SettingScalar, b: SettingScalar) -> bool:
     return norm(a) == norm(b)
 
 
-def _typed(spec: SettingSpec, value: Optional[str]) -> SettingScalar:
+def _typed(spec: SettingSpec, value: str | None) -> SettingScalar:
     if value is None:
         return None
     if spec.type == "bool":
@@ -690,12 +678,12 @@ def _text(spec: SettingSpec, value: SettingScalar) -> str:
     if spec.type == "int":
         try:
             return str(int(value))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise ComposeError(f"{spec.label} must be a whole number.")
     if spec.type == "float":
         try:
             return str(float(value))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise ComposeError(f"{spec.label} must be a number.")
     text = str(value)
     if spec.type == "enum" and spec.options and text not in spec.options:

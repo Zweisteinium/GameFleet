@@ -1,10 +1,10 @@
-from typing import Literal, Optional, Union
+from typing import Literal
 
 from pydantic import BaseModel
 
-# secret: a password; the value never leaves the backend, the form only replaces it.
+# secret: a password. The value never leaves the backend, the form only replaces it.
 SettingType = Literal["bool", "int", "float", "str", "enum", "secret"]
-SettingScalar = Union[bool, int, float, str, None]
+SettingScalar = bool | int | float | str | None
 
 
 class SettingSpec(BaseModel):
@@ -20,28 +20,28 @@ class SettingSpec(BaseModel):
 class SettingValue(SettingSpec):
     value: SettingScalar = None
     # The container variable that rewrites this setting on every start (itzg images): a file edit is undone.
-    env_override: Optional[str] = None
+    env_override: str | None = None
     # Why the value cannot be changed any more (the world exists), None when it can.
-    locked: Optional[str] = None
+    locked: str | None = None
 
 
 class ConfigFile(BaseModel):
-    path: str  # inside the container; the only paths the file endpoints accept
+    path: str  # inside the container. The only paths the file endpoints accept
     label: str
     size: int
 
 
 class ConfigInfo(BaseModel):
     supported: bool
-    reason: Optional[str] = None
-    settings_file: Optional[str] = None
+    reason: str | None = None
+    settings_file: str | None = None
     settings: list[SettingValue] = []
     files: list[ConfigFile] = []
     # The game reads its settings on start, so changes need a restart to take effect.
     restart_required_hint: bool = True
     restart_needed: bool = False
     # Set when the files can only be changed while the server is stopped: why.
-    edit_when_stopped: Optional[str] = None
+    edit_when_stopped: str | None = None
 
 
 class SettingsUpdate(BaseModel):

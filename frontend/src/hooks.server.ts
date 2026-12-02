@@ -3,31 +3,41 @@ import type { Handle } from '@sveltejs/kit/hooks';
 import { BACKEND_URL, TRUSTED_PROXIES } from '$app/env/private';
 import { BlockList, isIP } from 'node:net';
 
-// Paths served by the backend; the frontend proxies them so the browser needs no backend address.
-export const BACKEND_PATHS = ['/api/', '/swagger', '/openapi.json'];
+// Served by the backend and proxied, so the browser needs no backend address.
+const BACKEND_PATHS = ['/api/', '/swagger', '/openapi.json'];
 
-// Sent with every page and proxied response: no framing, no MIME sniffing, no referrer leakage.
-const SECURITY_HEADERS: Record<string, string> = {
+const SECURITY_HEADERS = {
 	'X-Content-Type-Options': 'nosniff',
 	'X-Frame-Options': 'DENY',
 	'Referrer-Policy': 'same-origin',
 	'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
 };
 
-// Reverse proxies in front of this server (TRUSTED_PROXIES: addresses or CIDR ranges, comma-separated).
-// Their X-Forwarded-For names the browser; from anyone else the header is ignored and the connection counts.
+// Hop-by-hop headers belong to the incoming connection. Node's fetch rejects some (Expect from curl).
+const HOP_HEADERS = ['host', 'expect', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade'];
+
+function family(ip: string): 'ipv4' | 'ipv6' | undefined {
+	const version = isIP(ip);
+	return version === 4 ? 'ipv4' : version === 6 ? 'ipv6' : undefined;
+}
+
+// Only these proxies' X-Forwarded-For is believed. From anyone else the connection's address counts.
 const TRUSTED = new BlockList();
 for (const entry of TRUSTED_PROXIES.split(',')) {
-	const [address, bits] = entry.trim().split('/');
-	const type = isIP(address) === 6 ? 'ipv6' : isIP(address) === 4 ? 'ipv4' : null;
+	const [address, bits] = entry.split('/').map((part) => part.trim());
+	const type = family(address);
 	if (!type) continue;
 	if (bits === undefined) TRUSTED.addAddress(address, type);
-	else TRUSTED.addSubnet(address, Number(bits), type);
+	// Number('') is 0: a stray "/" would trust every address.
+	else if (/^\d+$/.test(bits)) TRUSTED.addSubnet(address, Number(bits), type);
 }
 
 const plain = (ip: string) => ip.trim().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
-const trusted = (ip: string) =>
-	isIP(ip) === 4 ? TRUSTED.check(ip, 'ipv4') : isIP(ip) === 6 ? TRUSTED.check(ip, 'ipv6') : false;
+
+function trusted(ip: string): boolean {
+	const type = family(ip);
+	return type !== undefined && TRUSTED.check(ip, type);
+}
 
 /** The browser's address: the connection's, or through trusted proxies the last hop they did not add. */
 function clientAddress(event: RequestEvent): string {
@@ -39,9 +49,9 @@ function clientAddress(event: RequestEvent): string {
 	}
 	if (!trusted(peer)) return peer;
 	const hops = (event.request.headers.get('x-forwarded-for') ?? '').split(',').map(plain);
-	for (let i = hops.length - 1; i >= 0; i--) {
-		if (!isIP(hops[i])) break;
-		if (!trusted(hops[i])) return hops[i];
+	for (const hop of hops.toReversed()) {
+		if (!isIP(hop)) break;
+		if (!trusted(hop)) return hop;
 	}
 	return peer;
 }
@@ -53,14 +63,11 @@ function secured(response: Response): Response {
 
 export const handle: Handle = async ({ event, resolve }) => {
 	const { pathname, search } = event.url;
-	if (!BACKEND_PATHS.some((p) => pathname === p || pathname.startsWith(p)))
+	if (!BACKEND_PATHS.some((path) => pathname.startsWith(path)))
 		return secured(await resolve(event));
 
 	const headers = new Headers(event.request.headers);
-	// Hop-by-hop headers belong to the incoming connection; Node's fetch refuses some of them
-	// (curl sends "Expect: 100-continue" with large uploads).
-	for (const name of ['host', 'expect', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade'])
-		headers.delete(name);
+	for (const name of HOP_HEADERS) headers.delete(name);
 	// The backend limits sign-in attempts per browser address and believes this header only from here.
 	headers.delete('x-gamefleet-client');
 	const client = clientAddress(event);
@@ -76,14 +83,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 			redirect: 'manual'
 		});
 	} catch (error) {
-		console.error(
-			`Proxy ${event.request.method} ${pathname} failed:`,
-			(error as Error).cause ?? error
-		);
-		return new Response(JSON.stringify({ detail: 'The backend could not be reached.' }), {
-			status: 502,
-			headers: { 'content-type': 'application/json' }
-		});
+		const cause = error instanceof Error ? (error.cause ?? error) : error;
+		console.error(`Proxy ${event.request.method} ${pathname} failed:`, cause);
+		return secured(Response.json({ detail: 'The backend could not be reached.' }, { status: 502 }));
 	}
 	// fetch already decoded the body, so the encoding headers no longer match it.
 	const out = new Headers(response.headers);

@@ -2,8 +2,7 @@
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
-/* ---------- Design tokens ----------
-   Neutral greys with one calm accent. Surfaces are flat, separated by hairlines rather than shadows. */
+/* Neutral greys with one calm accent. Flat surfaces separated by hairlines rather than shadows. */
 :root {
 	color-scheme: light;
 	--surface: #f3f4f6;
@@ -75,12 +74,10 @@
 	--shadow-card: var(--shadow-card);
 	--shadow-pop: var(--shadow-pop);
 	--font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-	--font-display: 'Inter', ui-sans-serif, system-ui, sans-serif;
 	--radius-card: 10px;
 	--radius-control: 7px;
 }
 
-/* ---------- Base ---------- */
 @layer base {
 	html {
 		font-family: var(--font-sans);
@@ -93,7 +90,7 @@
 	::selection {
 		background: color-mix(in oklab, var(--accent) 22%, transparent);
 	}
-	/* Tailwind's reset gives buttons the arrow cursor; everything clickable gets the hand, everywhere. */
+	/* Tailwind's reset gives buttons the arrow cursor. Everything clickable gets the hand. */
 	button:not(:disabled),
 	[role='button']:not([aria-disabled='true']),
 	summary,
@@ -120,15 +117,14 @@
 	}
 }
 
-/* ---------- Reusable components ---------- */
-/* Registered as a utility so component classes below can @apply it (Tailwind v4 cannot @apply plain classes). */
+/* A utility, so the component classes below can @apply it: Tailwind v4 cannot @apply plain classes. */
 @utility btn {
 	@apply inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-control)] px-3.5 text-sm font-medium whitespace-nowrap transition-colors duration-100 select-none disabled:cursor-not-allowed disabled:opacity-50;
 }
 
 @layer components {
 	.card {
-		@apply bg-surface-1 border-line rounded-[var(--radius-card)] border shadow-card;
+		@apply rounded-[var(--radius-card)] border border-line bg-surface-1 shadow-card;
 	}
 
 	.btn-primary {
@@ -141,10 +137,10 @@
 		@apply btn text-ink-2 hover:bg-surface-2 hover:text-ink;
 	}
 	.btn-outline {
-		@apply btn text-ink border-line-2 hover:bg-surface-2 border bg-surface-1;
+		@apply btn border border-line-2 bg-surface-1 text-ink hover:bg-surface-2;
 	}
 	.btn-danger {
-		@apply btn border-line-2 text-bad hover:border-bad/40 border bg-surface-1;
+		@apply btn border border-line-2 bg-surface-1 text-bad hover:border-bad/40;
 	}
 	.btn-danger:hover:not(:disabled) {
 		background: color-mix(in oklab, var(--bad) 8%, var(--surface-1));
@@ -157,17 +153,17 @@
 	}
 
 	.input {
-		@apply bg-surface-1 text-ink border-line-2 placeholder:text-ink-3 h-9 w-full rounded-[var(--radius-control)] border px-3 text-sm transition-colors focus:border-accent focus:outline-none;
+		@apply h-9 w-full rounded-[var(--radius-control)] border border-line-2 bg-surface-1 px-3 text-sm text-ink transition-colors placeholder:text-ink-3 focus:border-accent focus:outline-none;
 	}
 	.label {
-		@apply text-ink-2 mb-1.5 block text-xs font-medium;
+		@apply mb-1.5 block text-xs font-medium text-ink-2;
 	}
 	.hint {
-		@apply text-ink-3 text-xs;
+		@apply text-xs text-ink-3;
 	}
 
 	.chip {
-		@apply border-line-2 text-ink-2 hover:text-ink hover:border-ink-3 inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors;
+		@apply inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-line-2 px-2.5 text-xs font-medium text-ink-2 transition-colors hover:border-ink-3 hover:text-ink;
 	}
 	.chip-active {
 		@apply border-accent bg-accent-soft text-accent;
@@ -175,7 +171,7 @@
 
 	/* Small inline fact: icon + text. */
 	.meta {
-		@apply text-ink-2 inline-flex items-center gap-1.5 text-xs;
+		@apply inline-flex items-center gap-1.5 text-xs text-ink-2;
 	}
 
 	/* Status pill, colored with --ok/--warn/--bad/--accent through a `tone-*` class. */
@@ -208,33 +204,31 @@
 	}
 
 	.segmented {
-		@apply bg-surface-2 border-line inline-flex rounded-[var(--radius-control)] border p-0.5;
+		@apply inline-flex rounded-[var(--radius-control)] border border-line bg-surface-2 p-0.5;
 	}
 	.segmented > button {
-		@apply text-ink-2 h-7 cursor-pointer rounded-[5px] px-2.5 text-xs font-medium transition-colors;
+		@apply h-7 cursor-pointer rounded-[5px] px-2.5 text-xs font-medium text-ink-2 transition-colors;
 	}
 	.segmented > button[aria-pressed='true'] {
 		@apply bg-surface-1 text-ink shadow-card;
 	}
 
 	.section-title {
-		@apply text-ink flex items-center gap-2 text-sm font-semibold;
+		@apply flex items-center gap-2 text-sm font-semibold text-ink;
 	}
-	/* Small uppercase caption above a value. */
 	.caption {
-		@apply text-ink-3 text-[11px] font-medium tracking-wide uppercase;
+		@apply text-[11px] font-medium tracking-wide text-ink-3 uppercase;
 	}
 	/* A key/value tile inside a card. */
 	.tile {
-		@apply bg-surface-2 min-w-0 rounded-[var(--radius-control)] px-3 py-2;
+		@apply min-w-0 rounded-[var(--radius-control)] bg-surface-2 px-3 py-2;
 	}
 	/* Thin progress track. */
 	.track {
-		@apply bg-surface-3 relative h-1.5 overflow-hidden rounded-full;
+		@apply relative h-1.5 overflow-hidden rounded-full bg-surface-3;
 	}
 }
 
-/* Loading placeholders */
 .skeleton {
 	display: inline-block;
 	border-radius: 4px;
@@ -267,13 +261,12 @@
 		transform: none;
 	}
 }
-/* backwards, not both: a transform kept after the animation would make `position: fixed` children (modals)
-   position against this element instead of the viewport. */
+/* backwards, not both: a transform kept afterwards would make `position: fixed` children (modals) position
+   against this element instead of the viewport. */
 .rise {
 	animation: rise 0.2s ease-out backwards;
 }
 
-/* Minecraft MOTD rendering inside cards */
 .minecraft-motd {
 	font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace;
 	white-space: pre-wrap;
@@ -281,8 +274,8 @@
 	line-height: 1.5;
 }
 
-/* Raw file editor: a transparent textarea over a highlighted copy of its text (CodeEditor.svelte). Both
-   layers must share every metric that moves a glyph, so they share this one class. */
+/* CodeEditor.svelte: a transparent textarea over a highlighted copy of its text. Both layers must share every
+   metric that moves a glyph, so they share this one class. */
 .code-layer {
 	margin: 0;
 	padding: 8px 12px;

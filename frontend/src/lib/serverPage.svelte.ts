@@ -1,4 +1,4 @@
-import { getContext, setContext } from 'svelte';
+import { createContext } from 'svelte';
 import type { GameServerPublic, HostStats } from '#lib/api/Api.ts';
 import type { LiveServerInfo } from '#lib/api/types.ts';
 
@@ -19,12 +19,4 @@ export interface ServerPage {
 	settle(): void;
 }
 
-const KEY = Symbol('server-page');
-
-export function setServerPage(page: ServerPage) {
-	setContext(KEY, page);
-}
-
-export function serverPage(): ServerPage {
-	return getContext<ServerPage>(KEY);
-}
+export const [serverPage, setServerPage] = createContext<ServerPage>();

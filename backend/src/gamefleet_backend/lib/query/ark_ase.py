@@ -3,7 +3,7 @@ import re
 
 from gamefleet_backend.models.server_info import ArkServerInfo, ServerStatus
 from .common import info_from_exception
-from .steam import query_a2s, player_names, clean_text
+from .steam import clean_text, player_names, query_a2s
 
 VERSION_RE = re.compile(r"\(v([\d.]+)\)\s*$")
 MOD_KEY_RE = re.compile(r"^MOD(\d+)_s$")
@@ -11,9 +11,7 @@ MOD_KEY_RE = re.compile(r"^MOD(\d+)_s$")
 
 def _flag(rules: dict, key: str) -> bool | None:
     value = rules.get(key)
-    if value is None:
-        return None
-    return value.lower() in ("1", "true")
+    return None if value is None else value.lower() in ("1", "true")
 
 
 async def get_ark_ase_server_info(address: str, query_port: int = 27015) -> ArkServerInfo:
@@ -23,6 +21,8 @@ async def get_ark_ase_server_info(address: str, query_port: int = 27015) -> ArkS
         return info_from_exception(ArkServerInfo, exc)
 
     rules = rules or {}
+    pve = _flag(rules, "SESSIONISPVE_i")
+    password = _flag(rules, "ServerPassword_b")
     server_name = clean_text(info.server_name) or ""
     version_match = VERSION_RE.search(server_name)
     mods = [
@@ -37,15 +37,15 @@ async def get_ark_ase_server_info(address: str, query_port: int = 27015) -> ArkS
         version=version_match.group(1) if version_match else (info.version or None),
         server_name=VERSION_RE.sub("", server_name).strip(" -") or None,
         map_name=info.map_name or None,
-        password_protected=_flag(rules, "ServerPassword_b") if "ServerPassword_b" in rules else info.password_protected,
+        password_protected=info.password_protected if password is None else password,
         anti_cheat_enabled=_flag(rules, "SERVERUSESBATTLEYE_b"),
         players_online=info.player_count,
         players_max=info.max_players,
         player_list=player_names(players),
         mods=mods or None,
-        game_mode="PvE" if _flag(rules, "SESSIONISPVE_i") else ("PvP" if "SESSIONISPVE_i" in rules else None),
+        game_mode=None if pve is None else ("PvE" if pve else "PvP"),
         day_time=rules.get("DayTime_s"),
         official=_flag(rules, "OFFICIALSERVER_i"),
-        pve=_flag(rules, "SESSIONISPVE_i"),
+        pve=pve,
         cluster_id=rules.get("ClusterId_s") or None,
     )

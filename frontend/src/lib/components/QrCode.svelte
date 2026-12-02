@@ -10,7 +10,7 @@
 
 	let { value, size = 184, label = 'QR code' }: Props = $props();
 
-	// One path for all dark modules, drawn as SVG elements rather than an HTML string.
+	// One path for all dark modules, as SVG elements rather than an HTML string.
 	const qr = $derived(encode(value, { ecc: 'M', border: 2 }));
 	const path = $derived(
 		qr.data.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join('')

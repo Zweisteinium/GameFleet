@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { apiError } from '#lib/errors.ts';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { api } from '#lib/api/ApiService.ts';
 	import { ServerStatus, type DiscoveredContainer, type GameServerPublic } from '#lib/api/Api.ts';
@@ -29,16 +29,15 @@
 
 	let loadError = $state<string | null>(null);
 	let importError = $state<string | null>(null);
-	let gameServers = $state<GameServerPublic[]>([]);
+	let gameServers = $state.raw<GameServerPublic[]>([]);
 	let loading = $state(true);
 	let refreshing = $state(false);
 	// 'pick' asks whether to monitor an existing server or deploy a new one.
 	let showForm = $state<false | 'pick' | 'existing'>(false);
 	let lastRefresh = $state<Date | null>(null);
-	let toolbar = $state<ToolbarState>(DEFAULT_TOOLBAR);
-	let discovered = $state<DiscoveredContainer[]>([]);
+	let toolbar = $state(loadPref('dashboard', DEFAULT_TOOLBAR));
+	let discovered = $state.raw<DiscoveredContainer[]>([]);
 	let importing = $state(false);
-	let refreshTimer: ReturnType<typeof setInterval>;
 
 	/** Visitors get the public servers and no controls. */
 	const admin = $derived(loggedIn());
@@ -53,7 +52,6 @@
 		)
 	);
 
-	const serverLiveInfo = $derived(live.info);
 	const infos = $derived(gameServers.map((s) => live.info[s.id]).filter(Boolean));
 	const onlineCount = $derived(infos.filter((info) => info.status === ServerStatus.Online).length);
 	const offlineCount = $derived(
@@ -74,7 +72,7 @@
 	const visibleServers = $derived.by(() => {
 		const query = toolbar.search.trim().toLowerCase();
 		const filtered = gameServers.filter((server) => {
-			const info = serverLiveInfo[server.id];
+			const info = live.info[server.id];
 			if (toolbar.games.length && !toolbar.games.includes(server.game)) return false;
 			if (toolbar.status === 'online' && info?.status !== ServerStatus.Online) return false;
 			// Same meaning as the Offline count above: starting or not yet checked is neither.
@@ -92,8 +90,8 @@
 		});
 		const dir = toolbar.sortDir === 'asc' ? 1 : -1;
 		return filtered.sort((a, b) => {
-			const ia = serverLiveInfo[a.id];
-			const ib = serverLiveInfo[b.id];
+			const ia = live.info[a.id];
+			const ib = live.info[b.id];
 			let cmp = 0;
 			switch (toolbar.sortBy) {
 				case 'game':
@@ -121,7 +119,10 @@
 			loadError = null;
 		} catch (err) {
 			// Kept apart from "no servers": an empty dashboard would suggest the servers are gone.
-			loadError = apiError(err, 'The servers could not be loaded. Check that the backend is running.');
+			loadError = apiError(
+				err,
+				'The servers could not be loaded. Check that the backend is running.'
+			);
 		}
 	}
 
@@ -153,15 +154,13 @@
 	}
 
 	async function onDiscoveryChanged() {
-		await loadServers();
-		await loadDiscovered();
+		await Promise.all([loadServers(), loadDiscovered()]);
 		await refreshLiveInfo();
 	}
 
 	async function refreshLiveInfo() {
 		refreshing = true;
 		try {
-			// One request per server, in parallel: fast servers fill in while slow ones are still loading.
 			await refreshServers(gameServers.map((s) => s.id));
 			lastRefresh = new Date();
 		} finally {
@@ -170,15 +169,18 @@
 	}
 
 	onMount(async () => {
-		toolbar = loadPref('dashboard', DEFAULT_TOOLBAR);
 		restoreLive();
 		await loadServers();
 		loading = false;
 		await Promise.all([refreshLiveInfo(), loadDiscovered()]);
-		refreshTimer = setInterval(refreshLiveInfo, REFRESH_INTERVAL_MS);
 	});
 
-	onDestroy(() => clearInterval(refreshTimer));
+	// An effect, not onMount: a timer set after an await would outlive a page left meanwhile.
+	$effect(() => {
+		if (loading) return;
+		const timer = setInterval(refreshLiveInfo, REFRESH_INTERVAL_MS);
+		return () => clearInterval(timer);
+	});
 
 	// A session that ends (expired token) or starts changes what the backend returns: load it again.
 	let loadedAsAdmin: boolean | null = null;
@@ -207,7 +209,7 @@
 	<div class="flex flex-wrap items-end justify-between gap-4">
 		<div>
 			<h1 class="text-2xl font-semibold">Servers</h1>
-			<p class="text-ink-2 mt-1 text-sm">
+			<p class="mt-1 text-sm text-ink-2">
 				{#if lastRefresh}
 					Updated {lastRefresh.toLocaleTimeString()} · refreshes every 30 s
 				{:else}
@@ -216,7 +218,12 @@
 			</p>
 		</div>
 		<div class="flex items-center gap-2">
-			<button class="btn-outline" onclick={refreshLiveInfo} disabled={refreshing} aria-label="Refresh now">
+			<button
+				class="btn-outline"
+				onclick={refreshLiveInfo}
+				disabled={refreshing}
+				aria-label="Refresh now"
+			>
 				<Icon name="refresh" size={15} class={refreshing ? 'animate-spin' : ''} />
 				<span class="hidden sm:inline">Refresh</span>
 			</button>
@@ -232,9 +239,9 @@
 							.join(', ')}"
 					>
 						<Icon name="download" size={15} />
-						<span class="hidden sm:inline"
-							>{importing ? 'Importing…' : `Import from Docker (${importable.length})`}</span
-						>
+						<span class="hidden sm:inline">
+							{importing ? 'Importing…' : `Import from Docker (${importable.length})`}
+						</span>
 					</button>
 				{/if}
 				<button class="btn-primary" onclick={() => (showForm = 'pick')}>
@@ -246,7 +253,9 @@
 	</div>
 
 	{#if importError}
-		<p class="notice tone-bad"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{importError}</p>
+		<p class="notice tone-bad">
+			<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{importError}
+		</p>
 	{/if}
 
 	{#if loading}
@@ -255,19 +264,19 @@
 		</div>
 	{:else if loadError && gameServers.length === 0}
 		<div class="card mx-auto max-w-md px-8 py-14 text-center">
-			<Icon name="alert" size={26} class="text-bad mx-auto mb-4" />
+			<Icon name="alert" size={26} class="mx-auto mb-4 text-bad" />
 			<h2 class="text-lg font-semibold">Something went wrong</h2>
-			<p class="text-ink-2 mx-auto mt-2 mb-6 max-w-sm text-sm">{loadError}</p>
+			<p class="mx-auto mt-2 mb-6 max-w-sm text-sm text-ink-2">{loadError}</p>
 			<button class="btn-primary" onclick={onDiscoveryChanged}>
 				<Icon name="refresh" size={15} />Try again
 			</button>
 		</div>
 	{:else if gameServers.length === 0 && discovered.length === 0}
 		<div class="card mx-auto max-w-md px-8 py-14 text-center">
-			<Icon name="server" size={26} class="text-ink-3 mx-auto mb-4" />
+			<Icon name="server" size={26} class="mx-auto mb-4 text-ink-3" />
 			{#if admin}
 				<h2 class="text-lg font-semibold">No servers yet</h2>
-				<p class="text-ink-2 mx-auto mt-2 mb-6 max-w-sm text-sm">
+				<p class="mx-auto mt-2 mb-6 max-w-sm text-sm text-ink-2">
 					Add a server to see its status, players and details here. Game servers running in Docker
 					on this host are found on their own.
 				</p>
@@ -277,13 +286,15 @@
 				</button>
 			{:else}
 				<h2 class="text-lg font-semibold">No public servers</h2>
-				<p class="text-ink-2 mx-auto mt-2 max-w-sm text-sm">
+				<p class="mx-auto mt-2 max-w-sm text-sm text-ink-2">
 					Nothing is shared publicly yet. Sign in to see and manage every server.
 				</p>
 			{/if}
 		</div>
 	{:else}
-		<div class="card divide-line grid grid-cols-2 divide-y sm:divide-y-0 sm:divide-x lg:grid-cols-4">
+		<div
+			class="card grid grid-cols-2 divide-y divide-line sm:divide-x sm:divide-y-0 lg:grid-cols-4"
+		>
 			<StatCard icon="server" title="Servers" value={gameServers.length} />
 			<StatCard icon="activity" title="Online" value={onlineCount} tone="success" />
 			<StatCard
@@ -302,31 +313,24 @@
 		<Toolbar bind:state={toolbar} {availableGames} resultCount={visibleServers.length} />
 
 		{#if gameServers.length === 0}
-			<div class="text-ink-2 py-16 text-center text-sm">
+			<div class="py-16 text-center text-sm text-ink-2">
 				No servers yet: import one of the containers above, or add a server.
 			</div>
 		{:else if visibleServers.length === 0}
-			<div class="text-ink-2 py-16 text-center text-sm">No servers match the current filters.</div>
-		{:else if toolbar.view === 'list'}
-			<div class="space-y-2">
-				{#each visibleServers as server (server.id)}
-					<ServerCard
-						{server}
-						liveInfo={serverLiveInfo[server.id]}
-						host={live.host[server.id]}
-						pending={live.pending[server.id]}
-						variant="list"
-					/>
-				{/each}
-			</div>
+			<div class="py-16 text-center text-sm text-ink-2">No servers match the current filters.</div>
 		{:else}
-			<div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+			<div
+				class={toolbar.view === 'list'
+					? 'space-y-2'
+					: 'grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'}
+			>
 				{#each visibleServers as server (server.id)}
 					<ServerCard
 						{server}
-						liveInfo={serverLiveInfo[server.id]}
+						liveInfo={live.info[server.id]}
 						host={live.host[server.id]}
 						pending={live.pending[server.id]}
+						variant={toolbar.view}
 					/>
 				{/each}
 			</div>
@@ -337,13 +341,16 @@
 {#if showForm === 'pick'}
 	<Modal title="Add server" onClose={() => (showForm = false)}>
 		<div class="grid gap-2 sm:grid-cols-2">
-			<a class="card hover:border-line-2 p-4 text-left transition-colors" href={resolve('/create')}>
-				<Icon name="package" size={20} class="text-accent mb-2" />
+			<a class="card p-4 text-left transition-colors hover:border-line-2" href={resolve('/create')}>
+				<Icon name="package" size={20} class="mb-2 text-accent" />
 				<p class="text-sm font-semibold">Deploy a new server</p>
 				<p class="hint mt-1">Create a game server in Docker on this host from a template.</p>
 			</a>
-			<button class="card hover:border-line-2 p-4 text-left transition-colors" onclick={() => (showForm = 'existing')}>
-				<Icon name="globe" size={20} class="text-accent mb-2" />
+			<button
+				class="card p-4 text-left transition-colors hover:border-line-2"
+				onclick={() => (showForm = 'existing')}
+			>
+				<Icon name="globe" size={20} class="mb-2 text-accent" />
 				<p class="text-sm font-semibold">Add an existing server</p>
 				<p class="hint mt-1">Watch a server by address: yours, a friend's or a public one.</p>
 			</button>

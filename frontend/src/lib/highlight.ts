@@ -1,7 +1,6 @@
 /**
- * Minimal syntax highlighting for the raw file editor: YAML (compose files), JSON (player lists), Java
- * properties (server.properties) and INI (Unreal engine configs). A small tokenizer per line, no library;
- * the colours only help reading, the backend's check decides what is broken.
+ * Highlighting for the raw file editor: YAML (compose), JSON (player lists), Java properties and INI (Unreal
+ * configs). A small line tokenizer. The colours only help reading, the backend's check decides what is broken.
  */
 
 export type Language = 'yaml' | 'json' | 'properties' | 'ini' | 'text';
@@ -14,7 +13,7 @@ export const LANGUAGE_LABEL: Record<Language, string> = {
 	text: 'Text'
 };
 
-/** What starts a line comment (Ctrl+/ toggles it); JSON has none. */
+/** What starts a line comment (Ctrl+/ toggles it). JSON has none. */
 export const LINE_COMMENT: Record<Language, string | null> = {
 	yaml: '#',
 	json: null,
@@ -27,7 +26,7 @@ export const LINE_COMMENT: Record<Language, string | null> = {
 export const HIGHLIGHT_LIMIT = 200_000;
 
 export function languageOf(path: string): Language {
-	const name = path.toLowerCase().split('/').pop() ?? '';
+	const name = path.toLowerCase();
 	if (name.endsWith('.yml') || name.endsWith('.yaml')) return 'yaml';
 	if (name.endsWith('.json')) return 'json';
 	if (name.endsWith('.properties')) return 'properties';
@@ -64,8 +63,6 @@ function scalar(text: string, literal: RegExp): Kind | undefined {
 	if (literal.test(value)) return 'lit';
 	return undefined;
 }
-
-// ---- YAML ----------------------------------------------------------------------------------------------
 
 interface YamlState {
 	/** Inside a `|` or `>` block: lines indented deeper than this are text. */
@@ -118,7 +115,7 @@ function yamlValue(rest: string, indent: number, state: YamlState): Token[] {
 			out.push({ text: rest.slice(i, j), kind: 'tag' });
 			i = j;
 		} else {
-			// A plain scalar runs to a comment, or inside [ ] / { } to the next separator; a compose
+			// A plain scalar runs to a comment, or inside [ ] / { } to the next separator. A compose
 			// ${VAR} inside it is part of the text, braces included.
 			let j = i;
 			while (
@@ -176,28 +173,23 @@ function yamlLine(line: string, state: YamlState): Token[] {
 	return out;
 }
 
-// ---- JSON ----------------------------------------------------------------------------------------------
-
 const JSON_TOKEN =
 	/"(?:\\.|[^"\\])*"?|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|true|false|null|[{}[\],:]|\s+|[^\s"{}[\],:]+/g;
 
 function jsonLine(line: string): Token[] {
-	const out: Token[] = [];
 	const parts = line.match(JSON_TOKEN) ?? [];
-	parts.forEach((part, index) => {
+	return parts.map((part, index) => {
 		let kind: Kind | undefined;
 		if (part.startsWith('"')) {
-			const next = parts.slice(index + 1).find((p) => p.trim());
+			// Whitespace runs are single tokens, so the next real one is at most two ahead.
+			const next = parts[index + 1]?.trim() ? parts[index + 1] : parts[index + 2];
 			kind = next === ':' ? 'key' : 'str';
 		} else if (/^-?\d/.test(part)) kind = 'num';
 		else if (part === 'true' || part === 'false' || part === 'null') kind = 'lit';
 		else if (/^[{}[\],:]$/.test(part)) kind = 'punct';
-		out.push({ text: part, kind });
+		return { text: part, kind };
 	});
-	return out;
 }
-
-// ---- properties and ini -----------------------------------------------------------------------------------
 
 const BOOLEAN = /^(true|false)$/i;
 
@@ -248,8 +240,6 @@ function iniLine(line: string): Token[] {
 		...value(match[4])
 	];
 }
-
-// ---- rendering -----------------------------------------------------------------------------------------
 
 export function tokenize(language: Language, text: string): Token[][] {
 	const lines = text.split('\n');

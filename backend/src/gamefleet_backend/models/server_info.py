@@ -1,9 +1,10 @@
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+
 from pydantic import BaseModel, Field
-from typing import Annotated, Optional, Dict, List, Any, Literal, Union
-from enum import Enum
 
 
-class ServerStatus(str, Enum):
+class ServerStatus(StrEnum):
     ONLINE = "online"
     OFFLINE = "offline"
     UNKNOWN = "unknown"
@@ -14,84 +15,79 @@ class ServerStatus(str, Enum):
 class BaseServerInfo(BaseModel):
     """Base model for live server information that all game servers should provide."""
     kind: Literal["base"] = "base"
-
-    # Basic server info
     status: ServerStatus
-    latency: Optional[float] = None  # milliseconds
-    version: Optional[str] = None
-    server_name: Optional[str] = None  # name the server advertises itself with
-    description: Optional[str] = None
-    icon: Optional[str] = None  # Base64-encoded
-    mods: Optional[List[Dict[str, Any]]] = None
-    game_mode: Optional[str] = None
-    map_name: Optional[str] = None
-    password_protected: Optional[bool] = None
-    anti_cheat_enabled: Optional[bool] = None
-
-    # Player information
-    players_online: Optional[int] = None
-    players_max: Optional[int] = None
-    player_list: Optional[List[str]] = None
-
-    error_message: Optional[str] = None
+    latency: float | None = None  # milliseconds
+    version: str | None = None
+    server_name: str | None = None  # name the server advertises itself with
+    description: str | None = None
+    icon: str | None = None  # Base64-encoded
+    mods: list[dict[str, Any]] | None = None
+    game_mode: str | None = None
+    map_name: str | None = None
+    password_protected: bool | None = None
+    anti_cheat_enabled: bool | None = None
+    players_online: int | None = None
+    players_max: int | None = None
+    player_list: list[str] | None = None
+    error_message: str | None = None
 
 
 class SteamServerInfo(BaseServerInfo):
     """Generic Steam / Source engine (A2S) server information."""
     kind: Literal["steam"] = "steam"
-    game: Optional[str] = None
-    app_id: Optional[int] = None
-    folder: Optional[str] = None
-    protocol: Optional[int] = None
-    bot_count: Optional[int] = None
-    server_type: Optional[str] = None  # dedicated / listen / proxy
-    platform: Optional[str] = None  # linux / windows / mac
-    keywords: Optional[str] = None
-    rules: Optional[Dict[str, str]] = None
+    game: str | None = None
+    app_id: int | None = None
+    folder: str | None = None
+    protocol: int | None = None
+    bot_count: int | None = None
+    server_type: str | None = None  # dedicated / listen / proxy
+    platform: str | None = None  # linux / windows / mac
+    keywords: str | None = None
+    rules: dict[str, str] | None = None
 
 
 class MinecraftServerInfo(BaseServerInfo):
     """Minecraft-specific server information (Java and Bedrock editions)."""
     kind: Literal["minecraft"] = "minecraft"
-    edition: Optional[str] = None  # java / bedrock
-    protocol: Optional[int] = None
-    enforces_secure_chat: Optional[bool] = None
+    edition: str | None = None  # java / bedrock
+    protocol: int | None = None
+    enforces_secure_chat: bool | None = None
 
 
 class FactorioServerInfo(BaseServerInfo):
     """Factorio-specific server information (fetched via RCON)."""
     kind: Literal["factorio"] = "factorio"
-    tags: Optional[List[str]] = None
-    public: Optional[bool] = None
-    require_user_verification: Optional[bool] = None
-    allow_commands: Optional[str] = None
-    game_time: Optional[str] = None
-    evolution: Optional[Dict[str, float]] = None  # surface -> evolution factor
-    seed: Optional[str] = None
+    tags: list[str] | None = None
+    public: bool | None = None
+    require_user_verification: bool | None = None
+    allow_commands: str | None = None
+    game_time: str | None = None
+    evolution: dict[str, float] | None = None  # surface -> evolution factor
+    seed: str | None = None
 
 
 class SatisfactoryServerInfo(BaseServerInfo):
     """Satisfactory-specific server information."""
     kind: Literal["satisfactory"] = "satisfactory"
-    session_name: Optional[str] = None
-    tech_tier: Optional[int] = None
-    game_phase: Optional[str] = None
-    total_game_duration: Optional[int] = None
-    avg_tick_rate: Optional[float] = None
-    is_paused: Optional[bool] = None
+    session_name: str | None = None
+    tech_tier: int | None = None
+    game_phase: str | None = None
+    total_game_duration: int | None = None
+    avg_tick_rate: float | None = None
+    is_paused: bool | None = None
 
 
 class ArkServerInfo(BaseServerInfo):
     """ARK-specific server information (Survival Evolved and Survival Ascended)."""
     kind: Literal["ark"] = "ark"
-    day_time: Optional[str] = None
-    official: Optional[bool] = None
-    pve: Optional[bool] = None
-    cluster_id: Optional[str] = None
-    platform_type: Optional[str] = None
+    day_time: str | None = None
+    official: bool | None = None
+    pve: bool | None = None
+    cluster_id: str | None = None
+    platform_type: str | None = None
 
 
 LiveServerInfo = Annotated[
-    Union[BaseServerInfo, SteamServerInfo, MinecraftServerInfo, FactorioServerInfo, SatisfactoryServerInfo, ArkServerInfo],
+    BaseServerInfo | SteamServerInfo | MinecraftServerInfo | FactorioServerInfo | SatisfactoryServerInfo | ArkServerInfo,
     Field(discriminator="kind"),
 ]

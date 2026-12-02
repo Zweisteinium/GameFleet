@@ -10,11 +10,11 @@ import logging
 import os
 import time
 import uuid
-from typing import Optional
 
 import aiohttp
 import docker.errors
 
+from gamefleet_backend.db.models.game_server import GameServer
 from gamefleet_backend.db.models.host_settings import HostSettingsBase
 from gamefleet_backend.db.session import async_session
 from gamefleet_backend.models.template import CreateJob, CreatePreview, CreateRequest, PortHolder, Template
@@ -32,15 +32,14 @@ MINECRAFT_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2
 
 
 class CreateError(Exception):
-    """The creation failed; the message is shown to the user."""
+    """The creation failed. The message is shown to the user."""
 
 
-async def port_holders(rendered: Rendered, linked: dict) -> list[PortHolder]:
+async def port_holders(rendered: Rendered, linked: dict[str, GameServer]) -> list[PortHolder]:
     """Containers (running or not) that publish a host port the new server wants."""
     wanted = {(host, protocol) for host, _, protocol in rendered.ports}
     holders = []
-    for raw in await docker_service.list_raw():
-        raw = await docker_service.complete(raw)
+    for raw in await asyncio.gather(*map(docker_service.complete, await docker_service.list_raw())):
         held = sorted({f"{b['PublicPort']}/{b.get('Type', 'tcp')}" for b in raw.get("Ports") or []
                        if (b.get("PublicPort"), b.get("Type", "tcp")) in wanted})
         if held:
@@ -77,7 +76,7 @@ def write_files(rendered: Rendered, settings: HostSettingsBase) -> None:
         with os.fdopen(fd, "w") as file:
             file.write(text)
         paths.append(path)
-    if os.geteuid() == 0:  # in the container; a native development run writes as its own user
+    if os.geteuid() == 0:  # in the container. A native development run writes as its own user
         for path in paths:
             os.chown(path, settings.owner_uid, settings.owner_gid)
 
@@ -85,37 +84,39 @@ def write_files(rendered: Rendered, settings: HostSettingsBase) -> None:
 class CreateService:
     def __init__(self) -> None:
         self.jobs: dict[str, CreateJob] = {}
-        self._tasks: dict[str, asyncio.Task] = {}
-        self._versions: Optional[tuple[float, list[str]]] = None
+        self._tasks: dict[str, asyncio.Task] = {}  # strong references: the loop only keeps weak ones
+        self._versions: tuple[float, list[str]] | None = None
 
     async def preview(self, request: CreateRequest, settings: HostSettingsBase,
-                      service: GameServerService) -> tuple[CreatePreview, Optional[Rendered], Template]:
+                      service: GameServerService) -> tuple[CreatePreview, Rendered | None, Template]:
         """What the request creates, and every reason it cannot be created right now."""
         template = get_template(request.template)
         problems: list[str] = []
-        rendered = None
         try:
             rendered = render(template, request, settings)
         except TemplateError as exc:
+            rendered = None
             problems.append(str(exc))
         if problem := await servers_dir_problem(settings):
             problems.append(problem)
+        if rendered is None:
+            empty = CreatePreview(folder="", project="", container_name="", compose="", secrets=[], ports=[], holders=[],
+                                  problems=problems)
+            return empty, None, template
+        if os.path.lexists(rendered.folder):
+            problems.append(f"{rendered.folder} exists already. Choose another folder name.")
         holders: list[PortHolder] = []
-        if rendered:
-            if os.path.lexists(rendered.folder):
-                problems.append(f"{rendered.folder} exists already. Choose another folder name.")
-            try:
-                if await docker_service.get_raw(rendered.container_name):
-                    problems.append(f"A container named {rendered.container_name} exists already.")
-                linked = {s.container_name: s for s in await service.get_all_servers() if s.source == "docker"}
-                holders = await port_holders(rendered, linked)
-            except (DockerUnavailable, docker.errors.DockerException, OSError) as exc:
-                problems.append(f"Docker is not available: {exc}")
+        try:
+            if await docker_service.get_raw(rendered.container_name):
+                problems.append(f"A container named {rendered.container_name} exists already.")
+            linked = {s.container_name: s for s in await service.get_all_servers() if s.source == "docker"}
+            holders = await port_holders(rendered, linked)
+        except (DockerUnavailable, docker.errors.DockerException, OSError) as exc:
+            problems.append(f"Docker is not available: {exc}")
         preview = CreatePreview(
-            folder=rendered.folder if rendered else "", project=rendered.project if rendered else "",
-            container_name=rendered.container_name if rendered else "", compose=rendered.compose if rendered else "",
-            secrets=rendered.secrets if rendered else [],
-            ports=[f"{h}/{p}" for h, _, p in rendered.ports] if rendered else [], holders=holders, problems=problems,
+            folder=rendered.folder, project=rendered.project, container_name=rendered.container_name,
+            compose=rendered.compose, secrets=rendered.secrets, ports=[f"{h}/{p}" for h, _, p in rendered.ports],
+            holders=holders, problems=problems,
         )
         return preview, rendered, template
 
@@ -144,14 +145,14 @@ class CreateService:
         try:
             await asyncio.to_thread(write_files, rendered, settings)
         except OSError as exc:
-            raise CreateError(f"Could not write {rendered.folder}: {exc}")
+            raise CreateError(f"Could not write {rendered.folder}: {exc}") from exc
 
         job.phase, job.progress = "pulling", 0.0
         try:
             await docker_service.pull(rendered.image, lambda fraction: setattr(job, "progress", fraction))
         except docker.errors.APIError as exc:
             raise CreateError(f"Could not pull {rendered.image}: {exc.explanation or exc}. The files are in "
-                              f"{rendered.folder}; delete the folder to try again with the same name.")
+                              f"{rendered.folder}; delete the folder to try again with the same name.") from exc
         job.progress = None
 
         job.phase = "creating"
@@ -206,11 +207,13 @@ class CreateService:
         if self._versions and time.monotonic() - self._versions[0] < 3600:
             return self._versions[1]
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.get(MINECRAFT_MANIFEST) as response:
-                    response.raise_for_status()
-                    manifest = await response.json()
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            async with (
+                aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
+                session.get(MINECRAFT_MANIFEST) as response,
+            ):
+                response.raise_for_status()
+                manifest = await response.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             log.warning("Minecraft version list unavailable: %s", exc)
             return self._versions[1] if self._versions else []
         versions = [v["id"] for v in manifest.get("versions", []) if v.get("type") == "release"]

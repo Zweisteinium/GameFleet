@@ -12,18 +12,18 @@
 	interface Props {
 		server: GameServerPublic;
 		running: boolean;
-		/** Restart the container after a change; the page owns the power buttons. */
+		/** Restart the container after a change. The page owns the power buttons. */
 		onRestart: () => Promise<boolean>;
 	}
 
 	/** The settings file as a form, for servers without a compose file (ServerSettings covers those). */
 	let { server, running, onRestart }: Props = $props();
 
-	// The last answer shows at once; load() replaces it with a fresh one.
+	// The last answer shows at once. `load()` replaces it with a fresh one.
 	let info = $state<ConfigInfo | null>(peekConfig(untrack(() => server.id)) ?? null);
 	let loadError = $state<string | null>(null);
 	let error = $state<string | null>(null);
-	// Edited values by key; only keys in here are sent.
+	// Edited values by key. Only keys in here are sent.
 	let edits = $state<Record<string, string | number | boolean>>({});
 	let saving = $state(false);
 	let restartNeeded = $state(false);
@@ -60,11 +60,14 @@
 	async function save() {
 		saving = true;
 		error = null;
+		const values = { ...edits };
 		try {
-			const result = (await api.serverId.updateSettings(server.id, { values: edits })).data;
+			const result = (await api.serverId.updateSettings(server.id, { values })).data;
 			info = result;
 			rememberConfig(server.id, result);
-			edits = {};
+			// A field edited again during the save stays edited.
+			for (const [key, value] of Object.entries(values))
+				if (edits[key] === value) delete edits[key];
 			restartNeeded = true;
 		} catch (err) {
 			error = apiError(err, 'Could not save the settings.');

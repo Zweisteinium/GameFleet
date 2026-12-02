@@ -11,6 +11,7 @@ os.environ["GAMEFLEET_SECRET"] = "test-secret-" + "x" * 40
 os.environ["GAMEFLEET_USERS"] = "alice:wonderland,bob:builder"
 
 from gamefleet_backend import auth, totp  # noqa: E402
+from gamefleet_backend.api import auth as auth_api  # noqa: E402
 from gamefleet_backend.db.models.user_security import UserSecurity  # noqa: E402
 from gamefleet_backend.services import account_service  # noqa: E402
 
@@ -45,6 +46,7 @@ class Accounts:
 
     @asynccontextmanager
     async def locked(self, name):
+        await asyncio.sleep(0)  # a database round trip lets other requests run
         yield self.row(name)
 
 
@@ -201,6 +203,33 @@ def test_second_factor_lock_doubles():
     assert auth.factor_blocked("alice") > first * 1.9
     auth.factor_succeeded("alice")
     assert not auth.factor_blocked("alice")
+
+
+async def _statuses(attempts) -> list[int]:
+    return sorted(error.status_code for error in await asyncio.gather(*attempts, return_exceptions=True))
+
+
+def test_parallel_password_guesses_stay_within_the_limit():
+    auth._failures.clear()
+    auth._frontend = (frozenset(), time.monotonic())
+    body = auth_api.LoginRequest(username="alice", password="wrong")
+    attempts = [auth_api.login(body, request("203.0.113.20")) for _ in range(auth.LOGIN_ATTEMPTS + 5)]
+    assert run(_statuses(attempts)) == [401] * auth.LOGIN_ATTEMPTS + [429] * 5
+    auth._failures.clear()
+
+
+def test_parallel_codes_stay_within_the_factor_limit(accounts):
+    auth._failures.clear()
+    auth._factor_failures.clear()
+    auth._frontend = (frozenset(), time.monotonic())
+    accounts.row("alice").totp_nonce = "n1"
+    challenge, _ = run(auth.create_challenge("alice"))
+    code = current_code("alice", "n1")
+    body = auth_api.SecondFactorRequest(challenge=challenge, code=f"{(int(code) + 500000) % 1000000:06d}")
+    attempts = [auth_api.login_second_factor(body, request("203.0.113.21")) for _ in range(auth.FACTOR_ATTEMPTS + 3)]
+    assert run(_statuses(attempts)) == [401] * auth.FACTOR_ATTEMPTS + [429] * 3
+    auth._failures.clear()
+    auth._factor_failures.clear()
 
 
 def test_invite_sets_password_and_authenticator_together(accounts):

@@ -19,7 +19,7 @@
 
 	let { initial, onSaved, onCancel }: Props = $props();
 
-	// The form deliberately snapshots the initial values once; edits live in local state until saved.
+	// A snapshot of the initial values. Edits stay local until saved.
 	// svelte-ignore state_referenced_locally
 	const seed = initial;
 
@@ -119,7 +119,7 @@
 			<Icon
 				name="chevron-down"
 				size={16}
-				class="text-ink-3 pointer-events-none absolute top-1/2 right-3 -translate-y-1/2"
+				class="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-3"
 			/>
 		</div>
 	</div>
@@ -127,8 +127,8 @@
 	{#if seed?.source === 'docker'}
 		<p class="hint flex items-center gap-2">
 			<Icon name="box" size={14} />
-			Address and ports follow the container <span class="font-mono">{seed.container_name}</span> and are
-			updated on their own.
+			Address and ports follow the container <span class="font-mono">{seed.container_name}</span> and
+			are updated on their own.
 		</p>
 	{/if}
 	<div class="grid grid-cols-[1fr_7rem] gap-3" class:hidden={seed?.source === 'docker'}>
@@ -160,11 +160,11 @@
 
 	{#if showQueryPort}
 		<div>
-			<label class="label" for="sf-qport"
-				>Query port <span class="text-ink-3 normal-case"
-					>· optional, default {spec?.default_query_port}</span
-				></label
-			>
+			<label class="label" for="sf-qport">
+				Query port <span class="text-ink-3 normal-case">
+					· optional, default {spec?.default_query_port}
+				</span>
+			</label>
 			<input
 				id="sf-qport"
 				class="input font-mono"
@@ -178,7 +178,7 @@
 	{/if}
 
 	{#if showRcon}
-		<div class="bg-surface-2 space-y-3 rounded-[var(--radius-control)] p-3">
+		<div class="space-y-3 rounded-[var(--radius-control)] bg-surface-2 p-3">
 			<div class="grid grid-cols-[7rem_1fr] gap-3">
 				<div>
 					<label class="label" for="sf-rport">RCON port</label>
@@ -193,9 +193,9 @@
 					/>
 				</div>
 				<div>
-					<label class="label" for="sf-rpw"
-						>RCON password {spec?.needs_rcon ? '' : '· optional'}</label
-					>
+					<label class="label" for="sf-rpw">
+						RCON password {spec?.needs_rcon ? '' : '· optional'}
+					</label>
 					<input
 						id="sf-rpw"
 						class="input font-mono"
@@ -207,7 +207,7 @@
 					/>
 				</div>
 			</div>
-			<p class="text-ink-2 flex items-start gap-2 text-xs">
+			<p class="flex items-start gap-2 text-xs text-ink-2">
 				<Icon name="info" size={14} class="mt-0.5" />
 				{#if game === GameServerType.Factorio}
 					Factorio has no public query protocol. Start the server with --rcon-port and
@@ -223,9 +223,9 @@
 	{#if game === GameServerType.Minecraft}
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div>
-				<label class="label" for="sf-pack"
-					>Modpack <span class="text-ink-3">· optional</span></label
-				>
+				<label class="label" for="sf-pack">
+					Modpack <span class="text-ink-3">· optional</span>
+				</label>
 				<input
 					id="sf-pack"
 					class="input"
@@ -236,9 +236,9 @@
 				/>
 			</div>
 			<div>
-				<label class="label" for="sf-pack-url"
-					>Modpack link <span class="text-ink-3">· optional</span></label
-				>
+				<label class="label" for="sf-pack-url">
+					Modpack link <span class="text-ink-3">· optional</span>
+				</label>
 				<input
 					id="sf-pack-url"
 					class="input"
@@ -248,7 +248,7 @@
 					placeholder="found on Modrinth if empty"
 				/>
 			</div>
-			<p class="text-ink-3 text-xs sm:col-span-2">
+			<p class="text-xs text-ink-3 sm:col-span-2">
 				{#if seed?.source === 'docker'}
 					Read from the container on its own. Change it to set your own; clear the name to detect it
 					again.
@@ -260,13 +260,13 @@
 	{/if}
 
 	<label class="flex cursor-pointer items-start gap-3 text-sm">
-		<input type="checkbox" class="accent-accent mt-0.5 h-4 w-4" bind:checked={isPublic} />
+		<input type="checkbox" class="mt-0.5 h-4 w-4 accent-accent" bind:checked={isPublic} />
 		<span>
 			Show on the public dashboard
-			<span class="text-ink-3 block text-xs"
-				>Visitors who are not signed in see this server's status and players, never its RCON or host
-				details.</span
-			>
+			<span class="block text-xs text-ink-3">
+				Visitors who are not signed in see this server's status and players, never its RCON or host
+				details.
+			</span>
 		</span>
 	</label>
 

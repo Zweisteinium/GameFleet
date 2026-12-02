@@ -24,11 +24,10 @@
 	import Skeleton from './Skeleton.svelte';
 
 	/**
-	 * The settings of a compose server in one form. Each field is saved where its value lives: in the
-	 * compose file (the image writes it into the settings file on every start, so compose wins) or in the
-	 * settings file itself (kept across starts; in-game commands change it there too). A key compose sets
-	 * whose file value differs was changed in game: the next start would undo that, so it offers to keep the
-	 * game's value or to hand the key over to the file.
+	 * The settings of a compose server in one form, each saved where its value lives: the compose file (the
+	 * image writes it into the settings file on every start, so it wins) or the settings file (kept across
+	 * starts. In-game commands change it too). A compose key whose file value differs was changed in game and
+	 * the next start would undo that, so the form offers to keep the game's value or hand the key to the file.
 	 */
 
 	type Value = string | number | boolean;
@@ -44,7 +43,6 @@
 		group: string;
 		value: Value | null;
 		compose?: ComposeSetting;
-		file?: SettingValue;
 		disabled: boolean;
 		note: string | null;
 		placeholder: string;
@@ -56,7 +54,7 @@
 		server: GameServerPublic;
 		running: boolean;
 		playersOnline: number | null;
-		/** `docker compose up -d`; the layout handles port conflicts. False when nothing ran. */
+		/** `docker compose up -d`. The layout handles port conflicts. False when nothing ran. */
 		onRecreate: () => Promise<boolean>;
 		/** Restart the container so it reads the settings file again. */
 		onRestart: () => Promise<boolean>;
@@ -66,7 +64,12 @@
 
 	let { server, running, playersOnline, onRecreate, onRestart, onLoaded }: Props = $props();
 
-	// The last answers show at once; load() replaces them with fresh ones.
+	const PLAYER_LISTS = new Set(['WHITELIST', 'OPS']);
+	const ignoredKey = (id: string) => `gamefleet:drift-ignored:${id}`;
+	// An ignored difference shows again once either value changes.
+	const driftKey = (s: ComposeSetting) => `${String(s.value)}|${String(s.file_value)}`;
+
+	// The last answers show at once. `load()` replaces them with fresh ones.
 	let compose = $state<ComposeInfo | null>(peekCompose(untrack(() => server.id)) ?? null);
 	let config = $state<ConfigInfo | null>(peekConfig(untrack(() => server.id)) ?? null);
 	let loadError = $state<string | null>(null);
@@ -87,16 +90,15 @@
 		if (!compose?.supported) return [];
 		const fileSettings = config?.supported ? (config.settings ?? []) : [];
 		const byKey = new Map(fileSettings.map((f) => [f.key, f]));
-		// Local to this computation and rebuilt on every change: no reactivity of its own needed.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local to this computation
 		const used = new Set<string>();
 		const list: Entry[] = [];
 		for (const s of compose.settings ?? []) {
-			// Player lists live in their files (the Players tab); compose only gets them when it has them.
+			// Player lists live in their files (the Players tab). Compose only gets them when it has them.
 			if (PLAYER_LISTS.has(s.env) && server.game === 'minecraft' && !s.in_compose) continue;
 			const f = s.file_key ? byKey.get(s.file_key) : undefined;
 			if (f) used.add(f.key);
-			// A mirrored key compose leaves alone lives in the file; without a file yet compose takes it.
+			// A mirrored key compose leaves alone lives in the file. Without a file yet compose takes it.
 			if (f && !s.in_compose) list.push(fileEntry(f, s));
 			else list.push(composeEntry(s));
 		}
@@ -119,10 +121,7 @@
 		)
 	);
 
-	const PLAYER_LISTS = new Set(['WHITELIST', 'OPS']);
-
 	function composeEntry(s: ComposeSetting): Entry {
-		const shown = s.value ?? (s.type === 'bool' ? false : null);
 		return {
 			id: `env:${s.env}`,
 			source: 'compose',
@@ -131,7 +130,7 @@
 			options: s.options ?? [],
 			description: s.description ?? '',
 			group: s.group || 'General',
-			value: shown,
+			value: s.value ?? (s.type === 'bool' ? false : null),
 			compose: s,
 			disabled: s.readonly != null,
 			note:
@@ -167,7 +166,6 @@
 			description: f.description ?? '',
 			group: mirrored?.group || f.group || 'General',
 			value: f.value ?? (f.type === 'bool' ? false : null),
-			file: f,
 			disabled: f.locked != null || f.env_override != null || fileLocked,
 			note: f.env_override
 				? `Still set by ${f.env_override} in the running container; recreate it to hand the key over.`
@@ -183,11 +181,10 @@
 			'Set in the compose file: the image writes it into the settings file on every start, so this value wins.',
 		file: 'Kept in the settings file across starts; in-game commands change it there too.'
 	};
-	function sourceTag(e: Entry) {
-		return e.source === 'compose'
-			? { label: 'compose', title: SOURCE_TITLE.compose }
-			: { label: fileName, title: SOURCE_TITLE.file };
-	}
+	const sourceTag = (e: Entry) => ({
+		label: e.source === 'compose' ? 'compose' : fileName,
+		title: SOURCE_TITLE[e.source]
+	});
 
 	function current(e: Entry): Value | null {
 		return e.id in edits ? edits[e.id] : e.value;
@@ -204,22 +201,15 @@
 		return String(value);
 	}
 
-	// ---- loading and saving ----
-
-	const IGNORED_KEY = (id: string) => `gamefleet:drift-ignored:${id}`;
-	const driftKey = (s: ComposeSetting) => `${String(s.value)}|${String(s.file_value)}`;
-
 	function loadIgnored(id: string): Record<string, string> {
 		try {
-			return JSON.parse(localStorage.getItem(IGNORED_KEY(id)) ?? '{}') ?? {};
+			return JSON.parse(localStorage.getItem(ignoredKey(id)) ?? '{}') ?? {};
 		} catch {
 			return {};
 		}
 	}
 
 	async function load(fresh = false) {
-		const known = untrack(() => compose);
-		if (known) onLoaded?.(known);
 		const [c, f] = await Promise.allSettled([
 			loadCompose(server.id, fresh),
 			loadConfig(server.id, fresh)
@@ -229,7 +219,7 @@
 			loadError = null;
 			onLoaded?.(c.value);
 		} else loadError = apiError(c.reason, 'Could not read the compose file of this server.');
-		// The file part is a bonus: without it the compose settings still work.
+		// The file part is optional: the compose settings work without it.
 		if (f.status === 'fulfilled') config = f.value;
 	}
 
@@ -243,19 +233,24 @@
 			if (id.startsWith('env:')) composeValues[id.slice(4)] = value;
 			else fileValues[id.slice(5)] = value;
 		}
+		// A field edited again during the save stays edited.
+		const clear = (prefix: string, values: Record<string, Value>) => {
+			for (const [key, value] of Object.entries(values))
+				if (edits[prefix + key] === value) delete edits[prefix + key];
+		};
 		try {
 			if (Object.keys(composeValues).length) {
 				compose = (await api.serverId.updateComposeSettings(server.id, { values: composeValues }))
 					.data;
 				rememberCompose(server.id, compose);
-				for (const env of Object.keys(composeValues)) delete edits[`env:${env}`];
+				clear('env:', composeValues);
 			}
 			if (Object.keys(fileValues).length) {
 				config = (await api.serverId.updateSettings(server.id, { values: fileValues })).data;
 				rememberConfig(server.id, config);
-				edits = {};
+				clear('file:', fileValues);
 				restartNeeded = true;
-				// The compose view shows the file's values too (drift): read it again.
+				// The compose view carries the file's values too (drift): read it again.
 				compose = await loadCompose(server.id, true);
 			}
 		} catch (err) {
@@ -265,52 +260,38 @@
 		}
 	}
 
-	async function keepGameValue(e: Entry) {
-		const s = e.compose!;
+	async function setCompose(s: ComposeSetting, value: Value | null, failure: string) {
 		busyDrift = s.env;
 		error = null;
 		try {
 			compose = (
-				await api.serverId.updateComposeSettings(server.id, {
-					values: { [s.env]: s.file_value ?? null }
-				})
+				await api.serverId.updateComposeSettings(server.id, { values: { [s.env]: value } })
 			).data;
 			rememberCompose(server.id, compose);
 		} catch (err) {
-			error = apiError(err, `Could not change ${s.label}.`);
+			error = apiError(err, failure);
 		} finally {
 			busyDrift = null;
 		}
 	}
 
-	async function handOver(e: Entry) {
-		const s = e.compose!;
+	const keepGameValue = (s: ComposeSetting) =>
+		setCompose(s, s.file_value ?? null, `Could not change ${s.label}.`);
+
+	async function handOver(s: ComposeSetting) {
 		const go = await confirmDialog({
 			title: 'Hand over to the file',
 			message: `Remove ${s.env} from the compose file? ${s.label} then stays as ${fileName} has it, and in-game changes to it are kept.`,
 			note: 'It takes effect when the container is recreated.',
 			confirmLabel: 'Hand over'
 		});
-		if (!go) return;
-		busyDrift = s.env;
-		error = null;
-		try {
-			compose = (await api.serverId.updateComposeSettings(server.id, { values: { [s.env]: null } }))
-				.data;
-			rememberCompose(server.id, compose);
-		} catch (err) {
-			error = apiError(err, `Could not remove ${s.env}.`);
-		} finally {
-			busyDrift = null;
-		}
+		if (go) await setCompose(s, null, `Could not remove ${s.env}.`);
 	}
 
-	function ignore(e: Entry) {
-		const s = e.compose!;
-		// Until either value changes; a new difference shows again.
+	function ignore(s: ComposeSetting) {
 		ignored = { ...ignored, [s.env]: driftKey(s) };
 		try {
-			localStorage.setItem(IGNORED_KEY(server.id), JSON.stringify(ignored));
+			localStorage.setItem(ignoredKey(server.id), JSON.stringify(ignored));
 		} catch {
 			// Only a convenience: without storage the notice comes back on the next visit.
 		}
@@ -488,7 +469,7 @@
 										<div class="mt-2 flex flex-wrap gap-1.5">
 											<button
 												class="btn-outline btn-sm"
-												onclick={() => keepGameValue(e)}
+												onclick={() => keepGameValue(s)}
 												disabled={busyDrift !== null || s.readonly != null}
 												title="Write the game's value into the compose file"
 											>
@@ -496,7 +477,7 @@
 											</button>
 											<button
 												class="btn-outline btn-sm"
-												onclick={() => handOver(e)}
+												onclick={() => handOver(s)}
 												disabled={busyDrift !== null || s.env_file != null || s.readonly != null}
 												title={s.env_file
 													? `Set in ${s.env_file}; remove it there.`
@@ -504,7 +485,7 @@
 											>
 												Hand over to {fileName}
 											</button>
-											<button class="btn-ghost btn-sm" onclick={() => ignore(e)}>Ignore</button>
+											<button class="btn-ghost btn-sm" onclick={() => ignore(s)}>Ignore</button>
 										</div>
 									</div>
 								{/if}

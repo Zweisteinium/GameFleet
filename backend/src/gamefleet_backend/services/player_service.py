@@ -1,10 +1,10 @@
 """Whitelist, operators and bans of a Minecraft (Java) server.
 
-whitelist.json, ops.json and banned-players.json are the source of truth: players change them with in-game
-commands, and so does this service. While the server runs, a change goes through its console (`rcon-cli`
-inside the itzg container, which knows the RCON password), so the server applies it at once and resolves the
-account itself; the file is read back to confirm it. While it is stopped, the file is edited directly; a new
-entry then needs the account's UUID, from Mojang for online-mode servers, or derived from the name otherwise.
+whitelist.json, ops.json and banned-players.json are the source of truth. In-game commands change them too.
+While the server runs, a change goes through its console (`rcon-cli` in the itzg container knows the RCON
+password): it applies at once, the server resolves the account, and the file is read back to confirm. While it
+is stopped, the file is edited directly. A new entry needs the account's UUID, from Mojang in online mode,
+else derived from the name.
 """
 import asyncio
 import hashlib
@@ -13,7 +13,7 @@ import logging
 import posixpath
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 import docker.errors
@@ -33,13 +33,13 @@ COMMANDS: dict[tuple[str, str], str] = {
     ("banned", "add"): "ban", ("banned", "remove"): "pardon",
 }
 MOJANG_PROFILE = "https://api.mojang.com/users/profiles/minecraft/{}"
-# The server writes the file while it answers; a modded one may take a moment longer.
+# The server writes the file while it answers. A modded one may take a moment longer.
 CONFIRM_ATTEMPTS = 4
 CONFIRM_DELAY = 0.4
 
 
 class PlayerError(ConfigError):
-    """A problem the user can act on; the message is shown as is."""
+    """A problem the user can act on. The message is shown as is."""
 
 
 def offline_uuid(name: str) -> str:
@@ -77,7 +77,7 @@ def list_warnings(env: dict[str, str]) -> list[str]:
     return warnings
 
 
-def _entries(text: Optional[str]) -> list[dict[str, Any]]:
+def _entries(text: str | None) -> list[dict[str, Any]]:
     if not text or not text.strip():
         return []
     try:
@@ -90,12 +90,11 @@ def _entries(text: Optional[str]) -> list[dict[str, Any]]:
 
 
 def _public(entry: dict[str, Any]) -> PlayerEntry:
+    def text(key: str) -> str | None:
+        return value if isinstance(value := entry.get(key), str) else None
     level = entry.get("level")
-    return PlayerEntry(name=entry["name"], uuid=entry.get("uuid") if isinstance(entry.get("uuid"), str) else None,
-                       level=level if isinstance(level, int) else None,
-                       reason=entry.get("reason") if isinstance(entry.get("reason"), str) else None,
-                       created=entry.get("created") if isinstance(entry.get("created"), str) else None,
-                       expires=entry.get("expires") if isinstance(entry.get("expires"), str) else None)
+    return PlayerEntry(name=entry["name"], uuid=text("uuid"), level=level if isinstance(level, int) else None,
+                       reason=text("reason"), created=text("created"), expires=text("expires"))
 
 
 def _has(entries: list[dict[str, Any]], name: str) -> bool:
@@ -165,11 +164,11 @@ class PlayerService:
         if code != 0:
             raise PlayerError(f"The server console (RCON) did not answer{f': {answer}' if answer else ''}. "
                               "Stop the server to change the list in the file instead.")
-        wanted = action == "add"
         for attempt in range(CONFIRM_ATTEMPTS):
-            if _has(await self._read(server, list_name), name) == wanted:
+            if attempt:
+                await asyncio.sleep(CONFIRM_DELAY)
+            if _has(await self._read(server, list_name), name) == (action == "add"):
                 return
-            await asyncio.sleep(CONFIRM_DELAY)
         raise PlayerError(answer or f"The server did not change the {list_name} list.")
 
     async def _edit(self, server: GameServer, list_name: str, action: str, name: str) -> None:
@@ -193,19 +192,19 @@ class PlayerService:
                 entry |= {"created": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
                           "source": "GameFleet", "expires": "forever", "reason": "Banned by an operator."}
             entries = [*entries, entry]
-        await config_service._write_text(server.container_name, self._path(server, list_name),
-                                         json.dumps(entries, indent=2) + "\n")
+        await config_service.write_text(server.container_name, self._path(server, list_name),
+                                        json.dumps(entries, indent=2) + "\n")
 
     async def _account(self, name: str) -> tuple[str, str]:
         """The exact name and UUID of a Java account (online-mode servers check both)."""
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.get(MOJANG_PROFILE.format(name)) as response:
-                    if response.status in (204, 404):
-                        raise PlayerError(f"There is no Minecraft account named {name}.")
-                    response.raise_for_status()
-                    data = await response.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
+                        session.get(MOJANG_PROFILE.format(name)) as response):
+                if response.status in (204, 404):
+                    raise PlayerError(f"There is no Minecraft account named {name}.")
+                response.raise_for_status()
+                data = await response.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise PlayerError(f"Could not look up {name} at Mojang ({exc}); start the server to add the player "
                               "through it instead.")
         raw = str(data.get("id") or "")

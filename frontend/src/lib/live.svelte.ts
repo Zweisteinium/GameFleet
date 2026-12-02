@@ -6,9 +6,8 @@ import type { LiveServerInfo } from '#lib/api/types.ts';
 const STORAGE_KEY = 'gamefleet:live';
 
 /**
- * Shared live-info cache. Each server is queried on its own so fast servers fill in immediately
- * while slow ones are still loading; the last known result is kept across navigation and reloads.
- * Host stats (container state, CPU, memory, sizes) come from Docker for locally running servers.
+ * Shared live-info cache. Each server is queried on its own, so fast ones fill in while slow ones still load.
+ * the last result survives navigation and reloads. Host stats come from Docker for local servers.
  */
 export const live = $state<{
 	info: Record<string, LiveServerInfo>;
@@ -36,7 +35,7 @@ function persist() {
 	try {
 		sessionStorage.setItem(STORAGE_KEY, JSON.stringify(live.info));
 	} catch {
-		// Storage can be unavailable (private mode, quota); the value is only a convenience.
+		// Storage can be unavailable (private mode, quota). The value is only a convenience.
 	}
 }
 
@@ -62,9 +61,9 @@ export async function refreshServers(ids: string[]): Promise<void> {
 	await Promise.all([...ids.map(refreshServer), refreshAllHostStats()]);
 }
 
-/** One request for every Docker-linked server; the backend caches samples so this is cheap. */
+/** One request for every Docker-linked server. The backend caches the samples. */
 async function refreshAllHostStats(): Promise<void> {
-	if (!loggedIn()) return; // host stats are not part of the public view
+	if (!loggedIn()) return; // Not part of the public view.
 	try {
 		live.host = (await api.hostStats.getAllHostStats()).data;
 	} catch (error) {

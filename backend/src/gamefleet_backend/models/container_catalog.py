@@ -5,29 +5,25 @@ Detection reads the container as it is (GameFleet defines no labels), most relia
 1. Known images (IMAGE_CATALOG) identify the game *and* tell us where its data lives and how its RCON
    password is configured, so the import needs no user input.
 2. Keywords in the image or container name give a suggestion that the user confirms.
-3. Exposed ports only confirm or rank the above; on their own they are too ambiguous (7777 is ARK,
+3. Exposed ports only confirm or rank the above. On their own they are too ambiguous (7777 is ARK,
    Satisfactory, Terraria, ...), so a port-only match is shown but never auto-imported.
 """
 import re
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 from gamefleet_backend.models.game_server_type import GameServerType
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class ImageFingerprint:
     game: GameServerType
-    # Path of the persistent data (usually the volume mount) and of the world/save files inside it.
-    data_path: Optional[str] = None
-    world_path: Optional[str] = None
-    # How the image is normally told its RCON password: an environment variable and/or a file.
-    rcon_password_env: Optional[str] = None
-    rcon_password_file: Optional[str] = None
-    # Container-side ports when the image deviates from the game's defaults.
-    port: Optional[int] = None
-    query_port: Optional[int] = None
-    rcon_port: Optional[int] = None
-    aliases: tuple[str, ...] = field(default_factory=tuple)
+    # The persistent data (usually the volume mount) and the world or save files inside it.
+    data_path: str | None = None
+    world_path: str | None = None
+    # How the image is told its RCON password: an environment variable and/or a file.
+    rcon_password_env: str | None = None
+    rcon_password_file: str | None = None
+    rcon_port: int | None = None  # container side, when it is not the game's default
 
 
 # Keyed by image repository without registry, tag or digest (``itzg/minecraft-server``).
@@ -125,21 +121,12 @@ def normalize_image(reference: str) -> str:
     return "/".join(parts[-2:]).lower()
 
 
-def lookup_image(reference: str) -> Optional[ImageFingerprint]:
-    repo = normalize_image(reference)
-    if repo in IMAGE_CATALOG:
-        return IMAGE_CATALOG[repo]
-    for fingerprint in IMAGE_CATALOG.values():
-        if repo in fingerprint.aliases:
-            return fingerprint
-    return None
+def lookup_image(reference: str) -> ImageFingerprint | None:
+    return IMAGE_CATALOG.get(normalize_image(reference))
 
 
-def lookup_keyword(*texts: str) -> Optional[GameServerType]:
+def lookup_keyword(*texts: str) -> GameServerType | None:
     haystack = " ".join(t for t in texts if t)
     if NEVER.search(haystack):
         return None
-    for pattern, game in KEYWORDS:
-        if pattern.search(haystack):
-            return game
-    return None
+    return next((game for pattern, game in KEYWORDS if pattern.search(haystack)), None)

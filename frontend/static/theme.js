@@ -1,11 +1,15 @@
-// Apply the saved theme before first paint to avoid a light flash in dark mode. A file rather than an inline
-// script, so the Content-Security-Policy can forbid inline scripts.
-try {
-	// ?theme=light|dark overrides the saved preference (handy for sharing links and screenshots).
-	const param = new URLSearchParams(location.search).get('theme');
-	const stored = param === 'light' || param === 'dark' ? param : localStorage.getItem('theme');
-	const dark = stored ? stored === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+// Applies the theme before first paint, so dark mode does not flash light. A file, not an inline script:
+// the CSP forbids those. The block keeps the names out of the global scope.
+{
+	// ?theme=light|dark overrides the saved choice, for shared links and screenshots.
+	let theme = new URLSearchParams(location.search).get('theme');
+	if (theme !== 'light' && theme !== 'dark') {
+		try {
+			theme = localStorage.getItem('theme');
+		} catch {
+			theme = null; // Storage can be unavailable (private mode).
+		}
+	}
+	const dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 	document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-} catch {
-	// Storage can be unavailable (private mode); the system preference applies then.
 }

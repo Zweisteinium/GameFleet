@@ -3,27 +3,36 @@ import type { ComposeInfo, ConfigInfo } from '#lib/api/Api.ts';
 
 /**
  * The compose and settings-file views of a server, shared by the Settings and Files tabs. The last answer
- * shows at once on the next visit while a fresh one loads; callers at the same time share one request, and
+ * shows at once on the next visit while a fresh one loads. Callers at the same time share one request, and
  * hovering a tab starts it early. Kept in memory only: signing out reloads the page.
  */
 const values = new Map<string, unknown>();
 const inflight = new Map<string, Promise<unknown>>();
-// Bumped by every save: a request that started before it must not put the old state back.
+// Bumped by every request and save: only the latest may store its answer, never an older state.
 const versions = new Map<string, number>();
 const fetchedAt = new Map<string, number>();
 const PREFETCH_FRESH_MS = 15_000;
 const JUST_NOW_MS = 3_000;
 
+const age = (key: string) => Date.now() - (fetchedAt.get(key) ?? 0);
+
+function bump(key: string): number {
+	const version = (versions.get(key) ?? 0) + 1;
+	versions.set(key, version);
+	return version;
+}
+
 function load<T>(key: string, fetch: () => Promise<T>, fresh: boolean): Promise<T> {
-	const running = inflight.get(key);
-	if (running && !fresh) return running as Promise<T>;
-	// An answer from a moment ago (the prefetch the page started) is fresh enough.
-	if (!fresh && values.has(key) && Date.now() - (fetchedAt.get(key) ?? 0) < JUST_NOW_MS)
-		return Promise.resolve(values.get(key) as T);
-	const version = versions.get(key) ?? 0;
+	if (!fresh) {
+		const running = inflight.get(key);
+		if (running) return running as Promise<T>;
+		// An answer from a moment ago (the prefetch the page started) is fresh enough.
+		if (values.has(key) && age(key) < JUST_NOW_MS) return Promise.resolve(values.get(key) as T);
+	}
+	const version = bump(key);
 	const request = fetch()
 		.then((value) => {
-			if ((versions.get(key) ?? 0) === version) {
+			if (versions.get(key) === version) {
 				values.set(key, value);
 				fetchedAt.set(key, Date.now());
 			}
@@ -37,8 +46,10 @@ function load<T>(key: string, fetch: () => Promise<T>, fresh: boolean): Promise<
 }
 
 function remember(key: string, value: unknown) {
-	versions.set(key, (versions.get(key) ?? 0) + 1);
+	bump(key);
 	values.set(key, value);
+	// A request from before the save must not hand its old answer to later callers.
+	inflight.delete(key);
 }
 
 export const peekCompose = (id: string) => values.get(`compose:${id}`) as ComposeInfo | undefined;
@@ -55,9 +66,8 @@ export function loadConfig(id: string, fresh = false): Promise<ConfigInfo> {
 export const rememberCompose = (id: string, info: ComposeInfo) => remember(`compose:${id}`, info);
 export const rememberConfig = (id: string, info: ConfigInfo) => remember(`config:${id}`, info);
 
-/** Start both requests on a tab hover, unless a recent answer is there; errors surface where it is used. */
+/** Start both requests on a tab hover, unless a recent answer is there. Errors surface where it is used. */
 export function prefetchServerFiles(id: string) {
-	const recent = (key: string) => Date.now() - (fetchedAt.get(key) ?? 0) < PREFETCH_FRESH_MS;
-	if (!recent(`compose:${id}`)) loadCompose(id).catch(() => {});
-	if (!recent(`config:${id}`)) loadConfig(id).catch(() => {});
+	if (age(`compose:${id}`) >= PREFETCH_FRESH_MS) loadCompose(id).catch(() => {});
+	if (age(`config:${id}`) >= PREFETCH_FRESH_MS) loadConfig(id).catch(() => {});
 }

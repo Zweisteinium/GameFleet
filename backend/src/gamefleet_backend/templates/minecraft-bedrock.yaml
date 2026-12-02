@@ -1,4 +1,4 @@
-# Minecraft Bedrock Edition on itzg/minecraft-bedrock-server (https://github.com/itzg/docker-minecraft-bedrock-server).
+# Image docs: https://github.com/itzg/docker-minecraft-bedrock-server
 id: minecraft-bedrock
 game: minecraft_bedrock
 label: Minecraft Bedrock
@@ -20,9 +20,8 @@ ports:
     protocol: udp
 port_env: SERVER_PORT
 environment:
-  # BDS 1.26.50+ defaults to NetherNet (WebRTC: TCP signaling plus per-client UDP ports announced with the
-  # container's address), which does not work behind Docker's port mapping without more setup. RakNet is the
-  # classic single UDP port, and what GameFleet's status query speaks.
+  # BDS 1.26.50+ defaults to NetherNet (WebRTC: TCP signaling, per-client UDP ports announced with the container's
+  # address), which fails behind Docker's port mapping. RakNet is the classic single UDP port.
   TRANSPORT: raknet
 settings_env:
   UID: owner_uid

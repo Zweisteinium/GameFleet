@@ -1,27 +1,20 @@
-/**
- * Turns the per-game live-info union into uniform building blocks for the UI, so every game is shown
- * with the same structure (overview tiles, property chips, capabilities) even though each publishes
- * different fields.
- */
+// Turns the per-game live-info union into uniform UI building blocks (tiles, property chips, capabilities).
 import { GameServerType, type HostStats } from '#lib/api/Api.ts';
 import type { LiveServerInfo } from '#lib/api/types.ts';
 
 export type Tone = 'neutral' | 'accent' | 'success' | 'danger' | 'warning';
 
-/** CSS class that colors a `.pill`, `.notice` or bar with the tone (see app.css). */
+const TONE_CLASS = {
+	neutral: 'tone-neutral',
+	accent: 'tone-accent',
+	success: 'tone-ok',
+	danger: 'tone-bad',
+	warning: 'tone-warn'
+} satisfies Record<Tone, string>;
+
+/** CSS class that colours a `.pill`, `.notice` or bar with the tone (see app.css). */
 export function toneClass(tone: Tone | undefined): string {
-	switch (tone) {
-		case 'success':
-			return 'tone-ok';
-		case 'danger':
-			return 'tone-bad';
-		case 'warning':
-			return 'tone-warn';
-		case 'accent':
-			return 'tone-accent';
-		default:
-			return 'tone-neutral';
-	}
+	return TONE_CLASS[tone ?? 'neutral'];
 }
 
 export interface Property {
@@ -43,7 +36,7 @@ export interface Tile {
 	tone?: Tone;
 }
 
-/** What a query protocol can report at all; drives placeholders and empty-state messages. */
+/** What a query protocol can report at all. Drives placeholders and empty-state messages. */
 export interface Capabilities {
 	latency: boolean;
 	playerNames: boolean;
@@ -75,31 +68,51 @@ export function playersEmptyMessage(info: LiveServerInfo): string {
 	return 'Nobody is online right now.';
 }
 
-function bool(value: boolean | null | undefined): value is boolean {
-	return value === true || value === false;
-}
-
 /** Access, security and rule flags, in a fixed order, for any game. */
 export function serverProperties(info: LiveServerInfo): Property[] {
 	const items: Property[] = [];
-	if (bool(info.password_protected)) {
+	if (info.password_protected != null) {
 		items.push(
 			info.password_protected
-				? { key: 'password', icon: 'lock', label: 'Password', tone: 'warning', title: 'Players need a password to join' }
-				: { key: 'password', icon: 'lock-open', label: 'Open', tone: 'neutral', title: 'Anyone can join' }
+				? {
+						key: 'password',
+						icon: 'lock',
+						label: 'Password',
+						tone: 'warning',
+						title: 'Players need a password to join'
+					}
+				: {
+						key: 'password',
+						icon: 'lock-open',
+						label: 'Open',
+						tone: 'neutral',
+						title: 'Anyone can join'
+					}
 		);
 	}
-	if (bool(info.anti_cheat_enabled)) {
+	if (info.anti_cheat_enabled != null) {
 		const name = info.kind === 'ark' ? 'BattlEye' : info.kind === 'steam' ? 'VAC' : 'Anti-cheat';
 		items.push(
 			info.anti_cheat_enabled
-				? { key: 'anticheat', icon: 'shield', label: name, tone: 'success', title: `${name} is enabled` }
-				: { key: 'anticheat', icon: 'shield-off', label: `No ${name}`, tone: 'neutral', title: `${name} is disabled` }
+				? {
+						key: 'anticheat',
+						icon: 'shield',
+						label: name,
+						tone: 'success',
+						title: `${name} is enabled`
+					}
+				: {
+						key: 'anticheat',
+						icon: 'shield-off',
+						label: `No ${name}`,
+						tone: 'neutral',
+						title: `${name} is disabled`
+					}
 		);
 	}
 	switch (info.kind) {
 		case 'minecraft':
-			if (bool(info.enforces_secure_chat))
+			if (info.enforces_secure_chat != null)
 				items.push({
 					key: 'securechat',
 					icon: 'message-square',
@@ -109,7 +122,7 @@ export function serverProperties(info: LiveServerInfo): Property[] {
 				});
 			break;
 		case 'factorio':
-			if (bool(info.public))
+			if (info.public != null)
 				items.push({
 					key: 'listing',
 					icon: 'radio',
@@ -117,7 +130,7 @@ export function serverProperties(info: LiveServerInfo): Property[] {
 					tone: 'neutral',
 					title: 'Whether the server appears in the public server browser'
 				});
-			if (bool(info.require_user_verification))
+			if (info.require_user_verification != null)
 				items.push({
 					key: 'verified',
 					icon: 'user-check',
@@ -129,23 +142,31 @@ export function serverProperties(info: LiveServerInfo): Property[] {
 				items.push({
 					key: 'commands',
 					icon: 'terminal',
-					label: `Commands: ${info.allow_commands.replace(/-/g, ' ')}`,
+					label: `Commands: ${info.allow_commands.replaceAll('-', ' ')}`,
 					tone: 'neutral'
 				});
 			break;
 		case 'ark':
-			if (bool(info.pve))
+			if (info.pve != null)
 				items.push(
 					info.pve
 						? { key: 'pve', icon: 'heart', label: 'PvE', tone: 'success' }
 						: { key: 'pve', icon: 'swords', label: 'PvP', tone: 'danger' }
 				);
-			if (info.official) items.push({ key: 'official', icon: 'badge-check', label: 'Official', tone: 'accent' });
+			if (info.official)
+				items.push({ key: 'official', icon: 'badge-check', label: 'Official', tone: 'accent' });
 			if (info.platform_type)
-				items.push({ key: 'platforms', icon: 'monitor', label: info.platform_type, tone: 'neutral', title: 'Platforms that can join' });
+				items.push({
+					key: 'platforms',
+					icon: 'monitor',
+					label: info.platform_type,
+					tone: 'neutral',
+					title: 'Platforms that can join'
+				});
 			break;
 		case 'satisfactory':
-			if (info.is_paused) items.push({ key: 'paused', icon: 'pause', label: 'Paused', tone: 'warning' });
+			if (info.is_paused)
+				items.push({ key: 'paused', icon: 'pause', label: 'Paused', tone: 'warning' });
 			break;
 		case 'steam':
 			if (info.server_type && info.server_type !== 'd')
@@ -182,7 +203,7 @@ function versionTile(info: LiveServerInfo): Tile {
 	return { key: 'version', icon: 'tag', title: 'Version', value: info.version ?? null };
 }
 
-/** The map, with the game mode below it; without a map name the mode takes its place. */
+/** The map, with the game mode below it. Without a map name the mode takes its place. */
 function mapTile(info: LiveServerInfo): Tile {
 	return {
 		key: 'map',
@@ -219,7 +240,13 @@ export function overviewTiles(info: LiveServerInfo, game: GameServerType): Tile[
 		case 'factorio': {
 			const evolution = Object.values(info.evolution ?? {});
 			return [
-				{ key: 'time', icon: 'hourglass', title: 'Game time', value: compactDuration(info.game_time), tone: 'warning' },
+				{
+					key: 'time',
+					icon: 'hourglass',
+					title: 'Game time',
+					value: compactDuration(info.game_time),
+					tone: 'warning'
+				},
 				versionTile(info),
 				{
 					key: 'evolution',
@@ -232,13 +259,37 @@ export function overviewTiles(info: LiveServerInfo, game: GameServerType): Tile[
 		}
 		case 'satisfactory':
 			return [
-				{ key: 'tier', icon: 'layers', title: 'Tech tier', value: info.tech_tier != null ? String(info.tech_tier) : null, tone: 'accent' },
-				{ key: 'phase', icon: 'flask', title: 'Game phase', value: info.game_phase ?? null, tone: 'success' },
-				{ key: 'playtime', icon: 'hourglass', title: 'Play time', value: hours(info.total_game_duration), tone: 'warning' }
+				{
+					key: 'tier',
+					icon: 'layers',
+					title: 'Tech tier',
+					value: info.tech_tier != null ? String(info.tech_tier) : null,
+					tone: 'accent'
+				},
+				{
+					key: 'phase',
+					icon: 'flask',
+					title: 'Game phase',
+					value: info.game_phase ?? null,
+					tone: 'success'
+				},
+				{
+					key: 'playtime',
+					icon: 'hourglass',
+					title: 'Play time',
+					value: hours(info.total_game_duration),
+					tone: 'warning'
+				}
 			];
 		case 'ark':
 			return [
-				{ key: 'day', icon: 'calendar', title: 'In-game day', value: info.day_time ?? null, tone: 'warning' },
+				{
+					key: 'day',
+					icon: 'calendar',
+					title: 'In-game day',
+					value: info.day_time ?? null,
+					tone: 'warning'
+				},
 				mapTile(info),
 				versionTile(info)
 			];
@@ -258,16 +309,12 @@ export function overviewTiles(info: LiveServerInfo, game: GameServerType): Tile[
 					tone: info.mods?.length ? 'accent' : 'neutral'
 				}
 			];
-		case 'steam':
 		default:
 			return [latencyTile(info), mapTile(info), versionTile(info)];
 	}
 }
 
-// ---- Host stats formatting ----------------------------------------------------------------------
-
-/** Letter for a player's avatar: the first letter or digit, skipping decoration like "_" or "[" and
- *  Minecraft color codes ("§a"). Works for any script; "?" when the name has neither. */
+/** Avatar letter: the first letter or digit in any script, past decoration and § codes. "?" if none. */
 export function playerInitial(name: string): string {
 	const letter = name.replace(/§./g, '').match(/[\p{L}\p{N}]/u)?.[0];
 	return letter ? letter.toLocaleUpperCase() : '?';
@@ -304,12 +351,11 @@ export function hostTone(state: string | undefined): Tone {
 		case 'created':
 		case 'paused':
 			return 'warning';
-		case 'exited': // stopped on purpose as often as not: the offline badge already says it
-			return 'neutral';
 		case 'dead':
 		case 'missing':
 			return 'danger';
 		default:
+			// Includes exited: stopped on purpose as often as not, and the offline badge already says it.
 			return 'neutral';
 	}
 }

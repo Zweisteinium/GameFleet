@@ -1,9 +1,12 @@
-# Package Managers
+# Lockfiles
 package-lock.json
 pnpm-lock.yaml
 yarn.lock
 bun.lock
 bun.lockb
 
-# Miscellaneous
+# Generated
+/.svelte-kit/
+/build/
+
 /static/

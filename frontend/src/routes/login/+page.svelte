@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -24,7 +25,8 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 
-	$effect(() => {
+	// Only on arrival: a reactive check would race finish() and override `next` with /main.
+	onMount(() => {
 		if (loggedIn()) goto(resolve('/main'), { replace: true });
 	});
 
@@ -39,8 +41,8 @@
 	function finish(result: LoginResult) {
 		signIn(result);
 		const next = page.url.searchParams.get('next');
-		// `next` is a same-origin path the layout put there; anything else falls back to the dashboard.
-		const target = next && next.startsWith('/') && !next.startsWith('//') ? next : resolve('/main');
+		// The layout puts a same-origin path here. `goto()` also rejects other origins, falling back to /main.
+		const target = next?.startsWith('/') && !next.startsWith('//') ? next : resolve('/main');
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- already a resolved in-app path
 		goto(target, { replace: true }).catch(() => goto(resolve('/main'), { replace: true }));
 	}
@@ -72,14 +74,14 @@
 
 	async function submitCode(event: SubmitEvent) {
 		event.preventDefault();
-		// The code field submits by itself once complete; a request already under way wins.
+		// The code field submits by itself once complete. A request already under way wins.
 		if (!challenge?.challenge || busy) return;
 		busy = true;
 		error = null;
 		try {
 			const result = await secondFactor(challenge.challenge, code.trim());
 			if (step === 'enroll' && result.recovery_codes?.length) {
-				// Show the recovery codes once before the session starts (the layout leaves this page then).
+				// Show the new recovery codes once, before signing in navigates away.
 				done = result;
 				step = 'recovery';
 			} else finish(result);

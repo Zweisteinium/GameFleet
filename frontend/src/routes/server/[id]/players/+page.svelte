@@ -66,7 +66,8 @@
 			lists = (await api.serverId.changePlayerList(server.id, { list, action, name })).data;
 			if (action === 'add') names[list] = '';
 		} catch (err) {
-			error = apiError(err, `Could not change the ${list === 'ops' ? 'operators' : list}.`);
+			const what = list === 'ops' ? 'operators' : list === 'banned' ? 'ban list' : list;
+			error = apiError(err, `Could not change the ${what}.`);
 		} finally {
 			busy = null;
 		}
@@ -153,6 +154,8 @@
 		<div class="rise grid gap-5 lg:grid-cols-3">
 			{#each LISTS as l (l.list)}
 				{@const entries = lists[l.list] ?? []}
+				{@const name = names[l.list].trim()}
+				{@const valid = NAME.test(name)}
 				<section class="card flex flex-col p-5">
 					<h3 class="section-title">
 						<Icon name={l.icon} size={16} class="text-ink-3" />{l.title}
@@ -171,12 +174,12 @@
 						/>
 						<button
 							class="{l.list === 'banned' ? 'btn-danger' : 'btn-outline'} shrink-0"
-							disabled={busy !== null || !NAME.test(names[l.list].trim())}
+							disabled={busy !== null || !valid}
 						>
 							{busy?.startsWith(`${l.list}:add:`) ? 'Adding…' : l.add}
 						</button>
 					</form>
-					{#if names[l.list].trim() && !NAME.test(names[l.list].trim())}
+					{#if name && !valid}
 						<p class="hint mt-1.5">Letters, digits and _ only, at most 16.</p>
 					{/if}
 					{#if entries.length === 0}

@@ -27,7 +27,7 @@
 </script>
 
 <div class="min-h-screen">
-	<header class="border-line bg-surface-1 border-b">
+	<header class="border-b border-line bg-surface-1">
 		<div class="mx-auto flex h-14 max-w-[90rem] items-center justify-between px-4 sm:px-6">
 			<a href={resolve('/main')} class="flex items-center gap-2.5" aria-label="GameFleet home">
 				<Logo size={22} class="text-accent" />
@@ -37,7 +37,7 @@
 			<nav class="flex items-center gap-1">
 				<a
 					href={resolve('/main')}
-					class="btn-ghost aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink h-8 px-2.5 text-sm"
+					class="btn-ghost h-8 px-2.5 text-sm aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink"
 					aria-current={page.url.pathname.startsWith('/main') ? 'page' : undefined}
 				>
 					Servers
@@ -45,7 +45,7 @@
 				{#if loggedIn()}
 					<a
 						href={resolve('/settings')}
-						class="btn-ghost aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink h-8 px-2.5 text-sm"
+						class="btn-ghost h-8 px-2.5 text-sm aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink"
 						aria-current={page.url.pathname.startsWith('/settings') ? 'page' : undefined}
 					>
 						<Icon name="settings" size={15} class="text-ink-3" />
@@ -95,8 +95,7 @@
 						<code class="font-mono">GAMEFLEET_USERS</code> on the backend.
 					{:else}
 						No users are configured, so this dashboard is read-only: set
-						<code class="font-mono">GAMEFLEET_USERS</code> on the backend to sign in and manage
-						servers.
+						<code class="font-mono">GAMEFLEET_USERS</code> on the backend to sign in and manage servers.
 					{/if}
 				</span>
 			</p>

@@ -1,10 +1,17 @@
 <script lang="ts">
 	import { apiError } from '#lib/errors.ts';
 	import type { GameServerPublic, HostStats } from '#lib/api/Api.ts';
-	import { formatBytes, formatUptime, hostStateLabel, hostTone, toneClass } from '#lib/gameinfo.ts';
+	import {
+		formatBytes,
+		formatUptime,
+		hostStateLabel,
+		hostTone,
+		toneClass,
+		type Tone
+	} from '#lib/gameinfo.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
 	import Icon from './Icon.svelte';
 	import Skeleton from './Skeleton.svelte';
-	import { confirmDialog } from '#lib/confirm.svelte.ts';
 
 	type PowerAction = 'start' | 'stop' | 'restart';
 
@@ -25,7 +32,7 @@
 		success: 'bg-ok',
 		danger: 'bg-bad',
 		warning: 'bg-warn'
-	};
+	} satisfies Record<Tone, string>;
 
 	const running = $derived(stats?.state === 'running');
 	// A crash loop (restarting) or a paused container must be stoppable too, not only startable.
@@ -34,7 +41,7 @@
 	);
 	const cpuRatio = $derived(stats?.cpu_share != null ? Math.min(1, stats.cpu_share / 100) : 0);
 	const count = (n: number) => (n % 1 ? n.toFixed(1) : String(n));
-	// Docker counts CPUs in threads. The share is relative to what the container may use: its limit, else the host.
+	// Docker counts CPUs in threads. The share is of what the container may use: its limit, else the host.
 	const cpuScope = $derived(
 		!stats?.cpu_limit
 			? ''
@@ -44,7 +51,7 @@
 	);
 	const cpuTitle = $derived(
 		[
-			// docker stats counts 100% per thread; say how many threads that is instead.
+			// docker stats counts 100% per thread: say how many threads instead.
 			stats?.cpu_percent != null
 				? `This server: ${(stats.cpu_percent / 100).toFixed(1)} threads busy` +
 					(stats.cpu_limited && stats.cpu_limit
@@ -53,7 +60,9 @@
 				: '',
 			stats?.host_threads
 				? `Host: ${stats.host_cores ? `${stats.host_cores} cores, ` : ''}${stats.host_threads} threads` +
-					(stats.host_cpu_percent != null ? `, ${stats.host_cpu_percent.toFixed(0)}% busy in total` : '')
+					(stats.host_cpu_percent != null
+						? `, ${stats.host_cpu_percent.toFixed(0)}% busy in total`
+						: '')
 				: ''
 		]
 			.filter(Boolean)
@@ -77,7 +86,7 @@
 		limit: number | null;
 	}
 	const fraction = (value: number) => Math.min(1, Math.max(0, value));
-	// With whole-host figures the bar is the whole machine; without them it is the container's allowance.
+	// With whole-host figures the bar is the whole machine. Without them it is the container's allowance.
 	const cpuBar = $derived.by((): Usage => {
 		const threads = stats?.host_threads;
 		if (stats?.cpu_percent == null || stats.host_cpu_percent == null || !threads)
@@ -97,10 +106,13 @@
 		return {
 			own,
 			total: Math.max(own, fraction(stats.host_memory_used / total)),
-			limit: stats.memory_limit && stats.memory_limit < total * 0.98 ? fraction(stats.memory_limit / total) : null
+			limit:
+				stats.memory_limit && stats.memory_limit < total * 0.98
+					? fraction(stats.memory_limit / total)
+					: null
 		};
 	});
-	const usageTone = (ratio: number) =>
+	const usageTone = (ratio: number): Tone =>
 		ratio >= 0.9 ? 'danger' : ratio >= 0.7 ? 'warning' : 'success';
 
 	async function run(action: PowerAction) {
@@ -134,12 +146,15 @@
 	</span>
 {/snippet}
 
-{#snippet usageBar(usage: Usage, tone: keyof typeof bars)}
+{#snippet usageBar(usage: Usage, tone: Tone)}
 	<!-- Solid: this server. Faded: everything running on the host. Tick: the container's limit. -->
 	<div class="track mt-1.5">
 		{#if usage.total != null}
 			<div
-				class="absolute inset-y-0 left-0 rounded-full opacity-25 transition-all duration-500 {bars[tone]}"
+				class={[
+					'absolute inset-y-0 left-0 rounded-full opacity-25 transition-all duration-500',
+					bars[tone]
+				]}
 				style="width: {usage.total * 100}%"
 			></div>
 		{/if}
@@ -148,7 +163,10 @@
 			style="width: {usage.own > 0 ? Math.max(usage.own * 100, 1) : 0}%"
 		></div>
 		{#if usage.limit != null}
-			<div class="bg-ink-3 absolute inset-y-0 w-0.5" style="left: calc({usage.limit * 100}% - 1px)"></div>
+			<div
+				class="absolute inset-y-0 w-0.5 bg-ink-3"
+				style="left: calc({usage.limit * 100}% - 1px)"
+			></div>
 		{/if}
 	</div>
 {/snippet}
@@ -157,7 +175,7 @@
 	<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
 		<h3 class="section-title">
 			<Icon name="box" size={16} class="text-ink-3" />Host container
-			<span class="text-ink-3 font-mono text-xs font-normal">{server.container_name}</span>
+			<span class="font-mono text-xs font-normal text-ink-3">{server.container_name}</span>
 		</h3>
 		<div class="flex items-center gap-2">
 			{#if stats}
@@ -177,19 +195,11 @@
 						<Icon name="rotate-cw" size={14} class={busy === 'restart' ? 'animate-spin' : ''} />
 						{busy === 'restart' ? 'Restarting…' : 'Restart'}
 					</button>
-					<button
-						class="btn-danger btn-sm"
-						onclick={() => run('stop')}
-						disabled={busy !== null}
-					>
+					<button class="btn-danger btn-sm" onclick={() => run('stop')} disabled={busy !== null}>
 						<Icon name="square" size={14} />{busy === 'stop' ? 'Stopping…' : 'Stop'}
 					</button>
 				{:else}
-					<button
-						class="btn-primary btn-sm"
-						onclick={() => run('start')}
-						disabled={busy !== null}
-					>
+					<button class="btn-primary btn-sm" onclick={() => run('start')} disabled={busy !== null}>
 						<Icon name="play" size={14} />{busy === 'start' ? 'Starting…' : 'Start'}
 					</button>
 				{/if}
@@ -198,17 +208,18 @@
 	</div>
 
 	{#if error}
-		<p class="notice tone-bad mb-4"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</p>
+		<p class="notice tone-bad mb-4">
+			<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
+		</p>
 	{/if}
 
 	{#if stats?.error && stats.state === 'missing'}
-		<p class="text-ink-2 text-sm">
+		<p class="text-sm text-ink-2">
 			No container named <span class="font-mono">{server.container_name}</span> exists any more. Remove
 			this server or recreate the container with the same name.
 		</p>
 	{:else}
 		<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-			<!-- CPU -->
 			<div class="tile" title={cpuTitle}>
 				<p class="caption flex items-center gap-1.5">
 					<Icon name="cpu" size={12} />CPU
@@ -219,9 +230,9 @@
 					<p class="mt-0.5 text-lg font-semibold tabular-nums">
 						{#if stats.cpu_share != null}
 							{stats.cpu_share.toFixed(1)}%
-							{#if cpuScope}<span class="text-ink-3 text-xs font-normal">{cpuScope}</span>{/if}
+							{#if cpuScope}<span class="text-xs font-normal text-ink-3">{cpuScope}</span>{/if}
 						{:else if running}
-							<span class="text-ink-3 text-sm font-normal">measuring…</span>
+							<span class="text-sm font-normal text-ink-3">measuring…</span>
 						{:else}
 							—
 						{/if}
@@ -229,7 +240,6 @@
 					{@render usageBar(cpuBar, usageTone(cpuRatio))}
 				{/if}
 			</div>
-			<!-- Memory -->
 			<div class="tile" title={memTitle}>
 				<p class="caption flex items-center gap-1.5">
 					<Icon name="memory" size={12} />Memory
@@ -240,9 +250,9 @@
 					<p class="mt-0.5 text-lg font-semibold tabular-nums">
 						{#if stats.memory_used != null}
 							{formatBytes(stats.memory_used)}
-							{#if stats.memory_limit}<span class="text-ink-3 text-xs font-normal"
-									>of {formatBytes(stats.memory_limit)}</span
-								>{/if}
+							{#if stats.memory_limit}<span class="text-xs font-normal text-ink-3">
+									of {formatBytes(stats.memory_limit)}
+								</span>{/if}
 						{:else}
 							—
 						{/if}
@@ -250,7 +260,6 @@
 					{@render usageBar(memBar, usageTone(memRatio))}
 				{/if}
 			</div>
-			<!-- Storage -->
 			<div class="tile">
 				<p class="caption flex items-center gap-1.5">
 					<Icon name="hard-drive" size={12} />Data
@@ -261,7 +270,7 @@
 					<p class="mt-0.5 text-lg font-semibold tabular-nums">
 						{formatBytes(stats.data_size) ?? '—'}
 					</p>
-					<p class="text-ink-3 truncate text-xs" title={server.data_path ?? ''}>
+					<p class="truncate text-xs text-ink-3" title={server.data_path ?? ''}>
 						{#if stats.world_size != null}
 							world {formatBytes(stats.world_size)}
 						{:else if server.data_path}
@@ -272,7 +281,6 @@
 					</p>
 				{/if}
 			</div>
-			<!-- Uptime -->
 			<div class="tile">
 				<p class="caption flex items-center gap-1.5">
 					<Icon name="clock" size={12} />Uptime
@@ -283,15 +291,20 @@
 					<p class="mt-0.5 text-lg font-semibold tabular-nums">
 						{formatUptime(stats.started_at) ?? '—'}
 					</p>
-					<p class="text-ink-3 truncate text-xs">{stats.status}</p>
+					<p class="truncate text-xs text-ink-3">{stats.status}</p>
 				{/if}
 			</div>
 		</div>
 
 		{#if server.world_path || server.data_path || stats?.compose_dir}
-			<!-- Label and path share a baseline (sans and mono sit differently in a centred box); the icon is centred. -->
+			<!-- Label and path share a baseline (sans and mono sit differently when centred). The icon is centred. -->
 			<p class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-3">
-				{#if stats?.compose_dir}{@render path('box', 'compose', stats.compose_dir, `Compose project ${stats.compose_project ?? ''}`)}{/if}
+				{#if stats?.compose_dir}{@render path(
+						'box',
+						'compose',
+						stats.compose_dir,
+						`Compose project ${stats.compose_project ?? ''}`
+					)}{/if}
 				{#if server.data_path}{@render path('folder', 'data', server.data_path)}{/if}
 				{#if server.world_path}{@render path('database', 'world', server.world_path)}{/if}
 			</p>

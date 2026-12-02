@@ -1,4 +1,4 @@
-# Minecraft Java Edition on itzg/minecraft-server (https://docker-minecraft-server.readthedocs.io).
+# Image docs: https://docker-minecraft-server.readthedocs.io
 id: minecraft
 game: minecraft
 label: Minecraft Java

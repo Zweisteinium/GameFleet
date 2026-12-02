@@ -56,10 +56,10 @@ def test_secret_goes_to_env_file_only():
     assert rendered.secrets == ["RCON_PASSWORD"]
 
 
-def test_generated_secrets_are_reused():
+def test_given_secret_is_kept_and_only_referenced():
     template = get_template("minecraft")
     first = render(template, request(), SETTINGS)
-    second = render(template, request(), SETTINGS, generated={"RCON_PASSWORD": "fixed-password-123"})
+    second = render(template, request(values={"RCON_PASSWORD": "fixed-password-123"}), SETTINGS)
     assert "RCON_PASSWORD=fixed-password-123" in second.env_file
     assert first.compose == second.compose  # the compose file only references the secret
 
@@ -104,7 +104,7 @@ def test_unknown_values_are_ignored():
     assert "JVM_OPTS" not in rendered.compose and "privileged" not in rendered.compose
 
 
-@pytest.mark.parametrize("slug", ["", "-x", "x-", "Sky", "sky_block", "../etc", "a" * 33])
+@pytest.mark.parametrize("slug", ["", "-x", "x-", "Sky", "sky_block", "../etc", "a" * 33, "sky\n"])
 def test_invalid_slug(slug):
     with pytest.raises(TemplateError, match="folder name"):
         render(get_template("minecraft"), request(slug=slug), SETTINGS)
@@ -125,8 +125,9 @@ def test_port_tag_cpu_and_advanced_values():
     assert svc["image"] == "itzg/minecraft-server:java17"
     assert svc["deploy"]["resources"]["limits"]["cpus"] == "4"
     assert svc["environment"]["DIFFICULTY"] == "hard" and svc["environment"]["MOTD"] == "Hi"
-    with pytest.raises(TemplateError, match="image tag"):
-        render(get_template("minecraft"), request(tag="java17 --privileged"), SETTINGS)
+    for tag in ("java17 --privileged", "java17\n"):
+        with pytest.raises(TemplateError, match="image tag"):
+            render(get_template("minecraft"), request(tag=tag), SETTINGS)
 
 
 def svc_of(rendered) -> dict:

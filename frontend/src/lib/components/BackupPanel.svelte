@@ -11,7 +11,7 @@
 
 	interface Props {
 		server: GameServerPublic;
-		/** Container state from the host panel; decides what a restore has to do first. */
+		/** Container state from the host panel. Decides what a restore has to do first. */
 		running: boolean;
 		/** Called when a restore finished so the page can re-query the server. */
 		onChanged: () => void;
@@ -20,6 +20,9 @@
 	let { server, running, onChanged }: Props = $props();
 
 	const POLL_MS = 2000;
+	// Hundreds of backups bury the page: only the newest few show until asked for all.
+	const NEWEST = 3;
+	const COPIES = 'Copies kept before a restore';
 	const PHASES: Record<BackupJob['phase'], string> = {
 		preparing: 'Copying and checking the backup…',
 		stopping: 'Stopping the server…',
@@ -41,27 +44,20 @@
 	let keepCopy = $state(true);
 	let matchConfirmed = $state(false);
 	let uploadProgress = $state<number | null>(null);
+	let showAll = $state(false);
 	let poll: ReturnType<typeof setTimeout> | undefined;
+	// A poll answer can arrive after the tab was left: it must not schedule the next one.
+	let destroyed = false;
 
 	const job = $derived(info?.job ?? null);
 	const backups = $derived(info?.backups ?? []);
-	/** Backups grouped by the folder they live in, GameFleet's own copies last. */
-	const groups = $derived.by(() => {
-		const byFolder: Record<string, Backup[]> = {};
-		for (const b of backups) {
-			const key = b.gamefleet ? 'Copies kept before a restore' : b.folder;
-			(byFolder[key] ??= []).push(b);
-		}
-		return Object.entries(byFolder).sort(
-			([a], [b]) => Number(a.startsWith('Copies')) - Number(b.startsWith('Copies'))
-		);
-	});
-	// Hundreds of backups bury the page: only the newest few are shown until asked for all.
-	const NEWEST = 3;
-	let showAll = $state(false);
-	const newest = $derived(
-		[...backups].sort((a, b) => (a.created < b.created ? 1 : a.created > b.created ? -1 : 0)).slice(0, NEWEST)
+	/** Backups by folder, GameFleet's own copies last. */
+	const groups = $derived(
+		Object.entries(
+			Object.groupBy(backups, (b) => (b.gamefleet ? COPIES : b.folder)) as Record<string, Backup[]>
+		).sort(([a], [b]) => Number(a === COPIES) - Number(b === COPIES))
 	);
+	const newest = $derived(backups.toSorted((a, b) => b.created - a.created).slice(0, NEWEST));
 	const busy = $derived((job != null && job.finished_at == null) || uploadProgress != null);
 	const modpack = $derived(
 		server.modpack_name
@@ -99,11 +95,6 @@
 		onChanged();
 	}
 
-	function track(started: BackupJob) {
-		if (info) info.job = started;
-		schedulePoll();
-	}
-
 	function open(source: { file?: File; backup?: Backup }) {
 		error = null;
 		keepCopy = true;
@@ -111,8 +102,7 @@
 		pending = source;
 	}
 
-	function onFilePicked(event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
+	function onFilePicked({ currentTarget: input }: Event & { currentTarget: HTMLInputElement }) {
 		const file = input.files?.[0];
 		input.value = '';
 		if (file) open({ file });
@@ -136,7 +126,7 @@
 				try {
 					body = JSON.parse(xhr.responseText);
 				} catch {
-					// not JSON: the proxy or a body-size limit answered
+					// Not JSON: the proxy or a body-size limit answered.
 				}
 				if (xhr.status >= 200 && xhr.status < 300) resolve(body as BackupJob);
 				else
@@ -174,7 +164,8 @@
 				).data;
 			}
 			pending = null;
-			track(started);
+			if (info) info.job = started;
+			schedulePoll();
 		} catch (err) {
 			error = err instanceof Error ? err.message : apiError(err, 'Could not start the restore.');
 		} finally {
@@ -187,7 +178,8 @@
 	async function download(backup: Backup) {
 		downloadError = null;
 		try {
-			const { token } = (await api.serverId.createDownloadToken(server.id, { path: backup.path })).data;
+			const { token } = (await api.serverId.createDownloadToken(server.id, { path: backup.path }))
+				.data;
 			const params = new URLSearchParams({ path: backup.path, dl: token });
 			const link = document.createElement('a');
 			link.href = `/api/servers/${encodeURIComponent(server.id)}/backups/download?${params}`;
@@ -204,11 +196,10 @@
 	const when = (unix: number) =>
 		new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
+	// Tracks the server object: an edited server (other paths) lists its backups again.
 	$effect(() => {
 		load();
 	});
-	// A poll answer can arrive after the tab was left: it must not schedule the next one.
-	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
 		clearTimeout(poll);
@@ -220,7 +211,7 @@
 		<h3 class="section-title">
 			<Icon name="archive" size={16} class="text-ink-3" />Backups
 			{#if info?.supported}
-				<span class="text-ink-3 text-sm font-normal">({backups.length})</span>
+				<span class="text-sm font-normal text-ink-3">({backups.length})</span>
 			{/if}
 		</h3>
 		{#if info?.supported}
@@ -248,7 +239,7 @@
 			<Skeleton class="h-5 w-64" />
 		{/if}
 	{:else if !info.supported}
-		<p class="text-ink-2 text-sm">{info.reason}</p>
+		<p class="text-sm text-ink-2">{info.reason}</p>
 	{:else}
 		{#if job}
 			<div
@@ -274,7 +265,9 @@
 							{#if job.snapshot}The previous world was kept as {job.snapshot}.{/if}
 						</p>
 					{:else if job.phase === 'failed' && !job.restarted}
-						<p class="text-xs">If the world was already being replaced, the server was left stopped.</p>
+						<p class="text-xs">
+							If the world was already being replaced, the server was left stopped.
+						</p>
 					{/if}
 					{#if job.warning}<p class="text-xs">{job.warning}</p>{/if}
 					{#if job.finished_at == null}
@@ -291,7 +284,7 @@
 		{:else}
 			{#if !showAll}
 				<p class="caption mb-1.5">Newest</p>
-				<ul class="divide-line border-line divide-y rounded-[var(--radius-control)] border">
+				<ul class="divide-y divide-line rounded-[var(--radius-control)] border border-line">
 					{#each newest as backup (backup.path)}
 						{@render row(backup, true)}
 					{/each}
@@ -302,12 +295,12 @@
 						<div>
 							<p class="caption mb-1.5 flex items-center gap-1.5">
 								<Icon name="folder" size={12} />
-								{#if folder.startsWith('Copies')}{folder}{:else}<span class="font-mono normal-case"
-										>{folder}</span
-									>{/if}
-								<span class="text-ink-3 font-normal">({items.length})</span>
+								{#if folder === COPIES}{folder}{:else}<span class="font-mono normal-case">
+										{folder}
+									</span>{/if}
+								<span class="font-normal text-ink-3">({items.length})</span>
 							</p>
-							<ul class="divide-line border-line divide-y rounded-[var(--radius-control)] border">
+							<ul class="divide-y divide-line rounded-[var(--radius-control)] border border-line">
 								{#each items as backup (backup.path)}
 									{@render row(backup, false)}
 								{/each}
@@ -337,9 +330,9 @@
 			<p class="truncate font-mono text-sm" title={backup.path}>{backup.file}</p>
 			<p class="hint">
 				{when(backup.created)} · {formatBytes(backup.size)}{#if withFolder}
-					· <span class="font-mono"
-						>{backup.gamefleet ? 'copy kept before a restore' : backup.folder}</span
-					>{/if}
+					· <span class="font-mono">
+						{backup.gamefleet ? 'copy kept before a restore' : backup.folder}
+					</span>{/if}
 			</p>
 		</div>
 		<button
@@ -354,8 +347,10 @@
 			class="btn-ghost btn-icon h-8 w-8"
 			title="Download"
 			aria-label="Download {backup.file}"
-			onclick={() => download(backup)}><Icon name="download" size={15} /></button
+			onclick={() => download(backup)}
 		>
+			<Icon name="download" size={15} />
+		</button>
 	</li>
 {/snippet}
 
@@ -363,10 +358,10 @@
 	<Modal title="Restore backup" onClose={() => uploadProgress == null && (pending = null)}>
 		<div class="space-y-4 text-sm">
 			<div class="tile flex items-center gap-3 py-2.5">
-				<Icon name={pending.file ? 'upload' : 'history'} size={18} class="text-ink-3 shrink-0" />
+				<Icon name={pending.file ? 'upload' : 'history'} size={18} class="shrink-0 text-ink-3" />
 				<div class="min-w-0">
 					<p class="truncate font-mono">{pending.file?.name ?? pending.backup?.file}</p>
-					<p class="text-ink-3 text-xs">
+					<p class="text-xs text-ink-3">
 						{#if pending.file}
 							{formatBytes(pending.file.size)} from this computer
 						{:else if pending.backup}
@@ -385,8 +380,8 @@
 					<p class="mt-1 text-xs">
 						It must come from the same game version{modpack
 							? ` and modpack (${modpack})`
-							: ' and the same mods'} as "{server.name}". A world from another version or modpack can
-						fail to load, or be damaged for good when the server opens it.
+							: ' and the same mods'} as "{server.name}". A world from another version or modpack
+						can fail to load, or be damaged for good when the server opens it.
 					</p>
 				</div>
 				<p class="hint">{info.hint}</p>
@@ -408,50 +403,51 @@
 			<label class="flex cursor-pointer items-start gap-3">
 				<input
 					type="checkbox"
-					class="accent-accent mt-0.5 h-4 w-4"
+					class="mt-0.5 h-4 w-4 accent-accent"
 					bind:checked={keepCopy}
 					disabled={uploadProgress != null}
 				/>
 				<span>
 					Keep a copy of the current world first
-					<span class="text-ink-3 block text-xs"
-						>Saved as a tar.gz in <span class="font-mono">{server.data_path}/gamefleet-backups</span>
-						and listed here, so this restore can be undone.</span
-					>
+					<span class="block text-xs text-ink-3">
+						Saved as a tar.gz in <span class="font-mono">{server.data_path}/gamefleet-backups</span>
+						and listed here, so this restore can be undone.
+					</span>
 				</span>
 			</label>
 			{#if pending.file}
 				<label class="flex cursor-pointer items-start gap-3">
 					<input
 						type="checkbox"
-						class="accent-accent mt-0.5 h-4 w-4"
+						class="mt-0.5 h-4 w-4 accent-accent"
 						bind:checked={matchConfirmed}
 						disabled={uploadProgress != null}
 					/>
-					<span
-						>I checked that this file matches the server's game version{modpack
+					<span>
+						I checked that this file matches the server's game version{modpack
 							? ' and modpack'
-							: ''}.</span
-					>
+							: ''}.
+					</span>
 				</label>
 			{/if}
 			{#if uploadProgress != null}
 				<div>
-					<p class="text-ink-2 mb-1 text-xs">Uploading… {Math.round(uploadProgress * 100)}%</p>
+					<p class="mb-1 text-xs text-ink-2">Uploading… {Math.round(uploadProgress * 100)}%</p>
 					<div class="track">
-						<div class="h-full rounded-full bg-accent transition-all" style="width: {uploadProgress * 100}%"></div>
+						<div
+							class="h-full rounded-full bg-accent transition-all"
+							style:width="{uploadProgress * 100}%"
+						></div>
 					</div>
 				</div>
 			{/if}
 			{#if error}
-				<p class="notice tone-bad"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</p>
+				<p class="notice tone-bad">
+					<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
+				</p>
 			{/if}
 			<div class="flex justify-end gap-2 pt-1">
-				<button
-					class="btn-ghost h-9"
-					onclick={() => (pending = null)}
-					disabled={submitting}
-				>
+				<button class="btn-ghost h-9" onclick={() => (pending = null)} disabled={submitting}>
 					Cancel
 				</button>
 				<button

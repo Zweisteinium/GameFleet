@@ -6,8 +6,6 @@
 		label?: string;
 		disabled?: boolean;
 		autofocus?: boolean;
-		/** Submit the surrounding form once all six digits are in (typed, pasted or autofilled). */
-		autosubmit?: boolean;
 	}
 
 	let {
@@ -15,20 +13,20 @@
 		id = 'totp',
 		label = 'Code from your authenticator app',
 		disabled = false,
-		autofocus = false,
-		autosubmit = true
+		autofocus = false
 	}: Props = $props();
 
 	const LENGTH = 6;
 	let focused = $state(false);
 
-	function oninput(event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
+	function oninput(event: Event & { currentTarget: HTMLInputElement }) {
+		const input = event.currentTarget;
 		const digits = input.value.replace(/\D/g, '').slice(0, LENGTH);
 		input.value = digits;
 		const completed = digits.length === LENGTH && value.length !== LENGTH;
 		value = digits;
-		if (completed && autosubmit) input.form?.requestSubmit();
+		// Submits once all six digits are in, typed, pasted or autofilled.
+		if (completed) input.form?.requestSubmit();
 	}
 
 	// The slot the next digit goes into (the last one once all are filled), highlighted while focused.
@@ -37,19 +35,21 @@
 
 <!--
 	One real input (so paste, autofill and screen readers work as usual) laid over six drawn slots. Its own
-	text is transparent; the slots show the digits.
+	text is transparent. The slots show the digits.
 -->
 <div class="relative w-fit">
 	<div class="flex gap-2" aria-hidden="true">
 		{#each { length: LENGTH }, i (i)}
 			<div
-				class="grid h-12 w-10 place-items-center rounded-[var(--radius-control)] border font-mono text-xl transition-colors duration-100
-					{i === active
-					? 'border-accent bg-accent-soft'
-					: value[i]
-						? 'border-ink-3 bg-surface-1'
-						: 'border-line-2 bg-surface-1'}
-					{disabled ? 'opacity-50' : ''}"
+				class={[
+					'grid h-12 w-10 place-items-center rounded-[var(--radius-control)] border font-mono text-xl transition-colors duration-100',
+					i === active
+						? 'border-accent bg-accent-soft'
+						: value[i]
+							? 'border-ink-3 bg-surface-1'
+							: 'border-line-2 bg-surface-1',
+					disabled && 'opacity-50'
+				]}
 			>
 				{value[i] ?? ''}
 			</div>

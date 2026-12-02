@@ -1,6 +1,6 @@
 /**
- * In-app replacement for window.confirm(): `await confirmDialog({...})` resolves to true or false.
- * The dialog itself is rendered once by ConfirmDialog.svelte in the root layout.
+ * In-app window.confirm(): `await confirmDialog({...})` resolves to true or false. ConfirmDialog.svelte in the
+ * root layout renders it.
  */
 export interface ConfirmOptions {
 	title: string;
@@ -8,7 +8,7 @@ export interface ConfirmOptions {
 	/** Extra line in muted text, for consequences and side notes. */
 	note?: string;
 	confirmLabel?: string;
-	/** For a second question whose "no" still goes on (keep instead of delete); Escape answers it too. */
+	/** For a second question whose "no" still goes on (keep instead of delete). Escape answers it too. */
 	cancelLabel?: string;
 	/** "danger" for actions that remove something or disconnect players. */
 	tone?: 'primary' | 'danger';
@@ -19,7 +19,7 @@ export const pendingConfirm = $state<{ options: ConfirmOptions | null }>({ optio
 let settle: ((answer: boolean) => void) | null = null;
 
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
-	settle?.(false); // a second question replaces an unanswered one
+	settle?.(false); // A second question replaces an unanswered one.
 	pendingConfirm.options = options;
 	return new Promise((resolve) => (settle = resolve));
 }

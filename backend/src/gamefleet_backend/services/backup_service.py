@@ -1,17 +1,15 @@
 """Restoring the world of a Docker-linked server from a backup.
 
-GameFleet does not make backups; game servers and their mods already do (ServerUtilities and FTB Backups
-write zips to `backups/`, the Valheim and Satisfactory images keep copies in `/config/backups`, Factorio keeps
-autosaves, ARK timestamped .ark files). Each game's WorldLayout names where those live; any folder with
-"backup" in its name just below the data directory is searched as well. A restore takes one of them, or an
-uploaded file, and puts the world where the game loads it from. The game is stopped for that and started again
-afterwards; a copy of the current world can be kept first (`<data_path>/gamefleet-backups`).
+GameFleet makes no backups. Game servers and their mods do (ServerUtilities and FTB Backups write zips to
+`backups/`, the Valheim and Satisfactory images keep copies in `/config/backups`, Factorio keeps autosaves, ARK
+timestamped .ark files). Each game's WorldLayout names where those live. Folders with "backup" in their name just
+below the data directory are searched too. A restore puts one of them, or an upload, where the game loads its world
+from, with the game stopped meanwhile. A copy of the current world can be kept first (`<data_path>/gamefleet-backups`).
 
-Every file operation runs inside a container that shares the game's mounts: the game container itself while
-it runs, else a helper made from the same image (docker_service.create_helper). The backend never needs the
-host paths, and stopped servers work the same as running ones. A backup is copied here (or uploaded), reduced
-to the files that belong to the world, and streamed as a plain tar into a staging directory; a short sh script
-then swaps it in and hands ownership to the game's user.
+File operations run in a container that shares the game's mounts: the game container while it runs, else a helper
+from the same image (docker_service.create_helper), so the backend needs no host paths and stopped servers work the
+same. A backup is copied here (or uploaded), reduced to the world's files and streamed as a plain tar into a staging
+folder. A sh script then swaps it in and hands it to the game's user.
 """
 import asyncio
 import logging
@@ -22,9 +20,13 @@ import tarfile
 import tempfile
 import time
 import zipfile
-from contextlib import asynccontextmanager
+import zlib
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from typing import AsyncIterator, BinaryIO, Callable, Iterator, Literal, Optional
+from functools import partial
+from pathlib import Path
+from typing import Any, BinaryIO, Literal
 
 import docker.errors
 from pydantic import BaseModel
@@ -36,6 +38,7 @@ from gamefleet_backend.services.docker_service import docker_service
 log = logging.getLogger(__name__)
 
 COPY_DIR = "gamefleet-backups"  # under data_path: the copies kept before a restore
+TEMP_PREFIX = "gamefleet-restore-"
 JUNK = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini|session\.lock)(/|$)")
 STAGING = ".gamefleet-restore"  # inside the target's parent, on the same filesystem so the final move is a rename
 CHUNK = 1 << 20
@@ -43,12 +46,10 @@ ARCHIVE = r"\.(zip|tar|tgz|tar\.(gz|xz|bz2|zst))$"
 
 
 class BackupError(Exception):
-    """A problem the user can act on (wrong archive, unknown layout, server busy); the message is shown as is."""
+    """A problem the user can act on (wrong archive, unknown layout, server busy). The message is shown as is."""
 
 
-# ---- per-game layout ------------------------------------------------------------------------------------
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WorldLayout:
     # Directory the restore fills: {data} and {world} are the server's data_path and world_path, {name} the
     # world name. "dir": the world is this folder, replaced as a whole. "files": save files placed into it.
@@ -81,7 +82,7 @@ LAYOUTS: dict[GameServerType, WorldLayout] = {
         "An archive that contains a world folder (a level.dat inside), as written by backup mods or hosting "
         "panels. The folder replaces the current world; Paper's _nether and _the_end folders are restored with "
         "it when the archive has them.",
-        # ServerUtilities, FTB Utilities and FTB Backups; Simple Backups; Textile Backup (backup/<world>/)
+        # ServerUtilities, FTB Utilities and FTB Backups. Simple Backups. Textile Backup (backup/<world>/)
         sources=("{data}/backups", "{data}/simplebackups", "{data}/backup"),
         marker="level.dat", forbids=("db/CURRENT",),
         name_env=("LEVEL",), name_property="level-name", default_name="world",
@@ -130,7 +131,7 @@ LAYOUTS: dict[GameServerType, WorldLayout] = {
 
 
 class Backup(BaseModel):
-    path: str  # inside the container; identifies the backup in restore and download calls
+    path: str  # inside the container. Identifies the backup in restore and download calls
     file: str
     folder: str  # relative to the data directory, e.g. "backups"
     size: int
@@ -144,28 +145,28 @@ class BackupJob(BaseModel):
     source: str  # file name shown to the user
     phase: Literal["preparing", "stopping", "snapshot", "applying", "starting", "done", "failed"]
     started_at: float
-    finished_at: Optional[float] = None
-    error: Optional[str] = None
-    warning: Optional[str] = None
-    snapshot: Optional[str] = None  # the copy of the previous world, if one was kept
+    finished_at: float | None = None
+    error: str | None = None
+    warning: str | None = None
+    snapshot: str | None = None  # the copy of the previous world, if one was kept
     restarted: bool = False
 
 
 class BackupInfo(BaseModel):
     supported: bool
-    reason: Optional[str] = None  # why not
-    world: Optional[str] = None  # the world that a restore replaces, e.g. "World"
-    target: Optional[str] = None  # path inside the container
-    kind: Optional[Literal["dir", "files"]] = None
-    accept: Optional[str] = None
-    hint: Optional[str] = None
+    reason: str | None = None  # why not
+    world: str | None = None  # the world that a restore replaces, e.g. "World"
+    target: str | None = None  # path inside the container
+    kind: Literal["dir", "files"] | None = None
+    accept: str | None = None
+    hint: str | None = None
     running: bool = False
     locations: list[str] = []  # folders that were searched and exist
     backups: list[Backup] = []
-    job: Optional[BackupJob] = None
+    job: BackupJob | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class World:
     """Where a server keeps its world, resolved from the container."""
     server: GameServer
@@ -177,14 +178,14 @@ class World:
     running: bool
 
 
-@dataclass
+@dataclass(slots=True)
 class Entry:
     name: str  # normalised archive path, "/" separated
     size: int
     open: Callable[[], BinaryIO]
 
 
-@dataclass
+@dataclass(slots=True)
 class Plan:
     """What an upload turns into: archive entries and their path below the staging directory."""
     files: list[tuple[Entry, str]]
@@ -192,9 +193,7 @@ class Plan:
     cleanup: Callable[[], None] = field(default=lambda: None)
 
 
-# ---- reading archives ---------------------------------------------------------------------------------------
-
-def _normalise(name: str) -> Optional[str]:
+def _normalise(name: str) -> str | None:
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
     if not parts or ".." in parts or JUNK.search("/".join(parts)):
         return None
@@ -203,24 +202,24 @@ def _normalise(name: str) -> Optional[str]:
 
 def open_upload(path: str, filename: str) -> tuple[list[Entry], Callable[[], None], bool]:
     """Entries of a zip, a tar (any compression) or, failing both, the file itself. Returns the entries, how
-    to close the container and whether it was an archive."""
+    to close the archive and whether it was one."""
     if zipfile.is_zipfile(path):
         zf = zipfile.ZipFile(path)
-        entries = []
-        for info in zf.infolist():
-            if info.is_dir() or (name := _normalise(info.filename)) is None:
-                continue
-            entries.append(Entry(name, info.file_size, lambda i=info: zf.open(i)))
+        entries = [Entry(name, info.file_size, partial(zf.open, info))
+                   for info in zf.infolist() if not info.is_dir() and (name := _normalise(info.filename))]
         return entries, zf.close, True
     try:
         tf = tarfile.open(path, "r:*")
     except tarfile.ReadError:
         safe = _normalise(os.path.basename(filename)) or "upload"
-        return [Entry(safe, os.path.getsize(path), lambda: open(path, "rb"))], lambda: None, False
-    entries = []
-    for member in tf.getmembers():
-        if member.isfile() and (name := _normalise(member.name)) is not None:
-            entries.append(Entry(name, member.size, lambda m=member: tf.extractfile(m)))
+        return [Entry(safe, os.path.getsize(path), partial(open, path, "rb"))], lambda: None, False
+    try:
+        members = tf.getmembers()
+    except BaseException:
+        tf.close()
+        raise
+    entries = [Entry(name, member.size, partial(tf.extractfile, member))
+               for member in members if member.isfile() and (name := _normalise(member.name))]
     return entries, tf.close, True
 
 
@@ -260,11 +259,11 @@ def _plan_dir(layout: WorldLayout, entries: list[Entry], name: str) -> list[tupl
     return files
 
 
-def _plan_files(layout: WorldLayout, entries: list[Entry], name: str, whole: Optional[Entry]) -> list[tuple[Entry, str]]:
+def _plan_files(layout: WorldLayout, entries: list[Entry], name: str, whole: Entry | None) -> list[tuple[Entry, str]]:
     taken = [whole] if whole is not None else [e for e in entries if e.name.lower().endswith(layout.exts)]
     if not taken:
         raise BackupError(f"No save file found: expected {', '.join(layout.exts)}.")
-    # A save and its backup copies share a name once the copy suffix is stripped; the save itself wins.
+    # A save and its backup copies share a name once the copy suffix is stripped. The save itself wins.
     saves: dict[str, dict[str, list[Entry]]] = {}
     for e in taken:
         stem = os.path.splitext(posixpath.basename(e.name))[0]
@@ -297,12 +296,16 @@ def _plan_files(layout: WorldLayout, entries: list[Entry], name: str, whole: Opt
 def plan_upload(world: World, path: str, filename: str) -> Plan:
     """Work out which entries of the file make up the world and where they go. Raises BackupError."""
     layout = world.layout
-    entries, close, is_archive = open_upload(path, filename)
+    try:
+        entries, close, is_archive = open_upload(path, filename)
+    except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError, zlib.error) as exc:
+        raise BackupError(f"The archive is damaged: {exc}") from None
     try:
         if layout.kind == "dir":
             if not is_archive:
                 raise BackupError("Use an archive of the world folder, not a single file.")
-            files = _plan_dir(layout, entries, world.name)
+            # Staged next to the world, so its folder is the target's last path part (level-name may hold a path).
+            files = _plan_dir(layout, entries, posixpath.basename(world.target))
         else:
             whole = None
             if not is_archive or (layout.self_marker and any(posixpath.basename(e.name) == layout.self_marker for e in entries)):
@@ -310,7 +313,7 @@ def plan_upload(world: World, path: str, filename: str) -> Plan:
                 if ext not in layout.exts:
                     raise BackupError(f"Expected {', '.join(layout.exts)} or an archive of them.")
                 safe = _normalise(os.path.basename(filename)) or ("save" + ext)
-                whole = Entry(safe, os.path.getsize(path), lambda: open(path, "rb"))
+                whole = Entry(safe, os.path.getsize(path), partial(open, path, "rb"))
             files = _plan_files(layout, entries, world.name, whole)
     except BaseException:
         close()
@@ -341,12 +344,11 @@ def tar_stream(files: list[tuple[Entry, str]]) -> Iterator[bytes]:
     yield b"\0" * 1024
 
 
-# ---- shell scripts (POSIX sh, GNU and busybox) -------------------------------------------------------------
-
+# Scripts run in POSIX sh, with GNU or busybox tools.
 # Owner of the first existing ancestor of $1, as uid:gid.
 _OWNER = 'own() { p="$1"; while [ ! -e "$p" ]; do p=$(dirname "$p"); done; stat -c %u:%g "$p"; }'
 
-# D: newline separated folders; G: data directory, whose *backup* folders are searched too.
+# D: newline separated folders. G: data directory, whose *backup* folders are searched too.
 LIST = r'''{ printf '%s\n' "$D"; [ -d "$G" ] && find "$G" -mindepth 1 -maxdepth 2 -type d -iname '*backup*'; } | sort -u |
 while IFS= read -r d; do
   [ -n "$d" ] && [ -d "$d" ] || continue
@@ -389,26 +391,41 @@ MKDIR = 'rm -rf "$S"; mkdir -p "$S"'
 
 def clean_temp_files() -> None:
     """Uploads and copies of a restore that a crash left behind in the temp directory."""
-    folder = tempfile.gettempdir()
-    for name in os.listdir(folder):
-        if name.startswith("gamefleet-restore-"):
+    for path in Path(tempfile.gettempdir()).glob(TEMP_PREFIX + "*"):
+        with suppress(OSError):
+            path.unlink()
+
+
+def _untar(stream: Iterator[bytes]) -> Iterator[bytes]:
+    """The single file in Docker's tar stream of a path, chunk by chunk."""
+    with tarfile.open(fileobj=_ChunkReader(stream), mode="r|") as tar:
+        member = tar.next()
+        f = tar.extractfile(member) if member else None
+        if f is None:
+            raise BackupError("The backup could not be read.")
+        while chunk := f.read(CHUNK):
+            yield chunk
+
+
+@asynccontextmanager
+async def _shell(world: World) -> AsyncIterator[Callable[..., Awaitable[str]]]:
+    """docker_service.container_shell, with a failed script raised as BackupError."""
+    async with docker_service.container_shell(world.server.container_name) as run:
+        async def checked(script: str, **env: str) -> str:
             try:
-                os.unlink(os.path.join(folder, name))
-            except OSError:
-                pass
+                return await run(script, **env)
+            except RuntimeError as exc:
+                raise BackupError(str(exc)) from None
+        yield checked
 
-
-# ---- service ----------------------------------------------------------------------------------------------
 
 class BackupService:
     def __init__(self) -> None:
         self.jobs: dict[str, BackupJob] = {}
-        self._tasks: dict[str, asyncio.Task] = {}
-
-    # ---- resolving ----
+        self._tasks: dict[str, asyncio.Task] = {}  # strong references: the loop only keeps weak ones
 
     async def world(self, server: GameServer) -> World:
-        """Where the world of this server lives; BackupError explains why it cannot be restored."""
+        """Where the world of this server lives. BackupError explains why it cannot be restored."""
         layout = LAYOUTS.get(GameServerType(server.game))
         if layout is None:
             raise BackupError("Restoring backups is not supported for this game yet.")
@@ -417,11 +434,8 @@ class BackupService:
         try:
             attrs = await docker_service.inspect(server.container_name)
         except docker.errors.NotFound:
-            raise BackupError("The container does not exist.")
-        env = {}
-        for entry in (attrs.get("Config") or {}).get("Env") or []:
-            key, _, value = entry.partition("=")
-            env[key] = value
+            raise BackupError("The container does not exist.") from None
+        env = dict(entry.partition("=")[::2] for entry in (attrs.get("Config") or {}).get("Env") or [])
         name = next((env[k] for k in layout.name_env if env.get(k)), "")
         if not name and layout.name_property:
             text = await docker_service.read_file(server.container_name, f"{server.data_path}/server.properties")
@@ -431,13 +445,17 @@ class BackupService:
                     name = value.strip()
         name = name or layout.default_name
         fill = dict(data=server.data_path, world=server.world_path, name=name)
-        target = layout.target.format(**fill)
-        mounts = [m.get("Destination", "").rstrip("/") for m in attrs.get("Mounts") or [] if m.get("Destination")]
-        mounted = lambda path: any(path == m or path.startswith(m + "/") for m in mounts)  # noqa: E731
+        # Normalised, so that ".." in a world name cannot pass the mount check.
+        target = posixpath.normpath(layout.target.format(**fill))
+        mounts = [m["Destination"].rstrip("/") for m in attrs.get("Mounts") or [] if m.get("Destination")]
+
+        def mounted(path: str) -> bool:
+            return any(path == m or path.startswith(m + "/") for m in mounts)
+
         if not mounted(target):
             raise BackupError(f"{target} is not on a volume or bind mount of the container.")
         copies = f"{server.data_path}/{COPY_DIR}"
-        sources = [p for p in (s.format(**fill) for s in layout.sources) if mounted(p)] + [copies]
+        sources = [p for p in (posixpath.normpath(s.format(**fill)) for s in layout.sources) if mounted(p)] + [copies]
         return World(server, layout, name, target, copies, sources, bool((attrs.get("State") or {}).get("Running")))
 
     async def info(self, server: GameServer) -> BackupInfo:
@@ -453,53 +471,27 @@ class BackupService:
             locations=locations, backups=backups, job=job,
         )
 
-    # ---- shell access ----
-
-    @asynccontextmanager
-    async def _shell(self, world: World) -> AsyncIterator[Callable]:
-        """Run scripts inside the game container while it runs, else in a helper that shares its mounts."""
-        name = world.server.container_name
-        running = (await docker_service.inspect(name)).get("State", {}).get("Running")
-        helper = None if running else await docker_service.create_helper(name)
-        try:
-            async def run(script: str, **env: str) -> str:
-                code, output = await docker_service.shell(helper or name, script, env)
-                if code != 0:
-                    raise BackupError(output.strip().splitlines()[-1] if output.strip() else f"script failed ({code})")
-                return output
-            yield run
-        finally:
-            if helper:
-                await docker_service.remove_container(helper)
-
     async def list(self, world: World) -> tuple[list[str], list[Backup]]:
         """The folders searched and the backups in them that this game can restore, newest first."""
-        async with self._shell(world) as run:
+        async with _shell(world) as run:
             output = await run(LIST, D="\n".join(world.sources), G=world.server.data_path)
         pattern = re.compile(world.layout.backup_files, re.I)
         data = world.server.data_path.rstrip("/") + "/"
         locations: list[str] = []
         backups: dict[str, Backup] = {}
         for line in output.splitlines():
-            if line.startswith("dir "):
-                locations.append(line[4:])
-                continue
-            parts = line.split(" ", 3)
-            if len(parts) != 4 or parts[0] != "file" or not (parts[1].isdigit() and parts[2].isdigit()):
-                continue
-            path = parts[3]
-            file = posixpath.basename(path)
-            if path in backups or not pattern.search(file) or file.endswith(".part"):
-                continue
-            folder = posixpath.dirname(path)
-            backups[path] = Backup(
-                path=path, file=file, folder=folder[len(data):] if folder.startswith(data) else folder,
-                size=int(parts[1]), created=int(parts[2]), gamefleet=folder == world.copies,
-            )
+            match line.split(" ", 3):
+                case ["dir", *_]:
+                    locations.append(line[4:])
+                case ["file", size, created, path] if size.isdigit() and created.isdigit():
+                    file, folder = posixpath.basename(path), posixpath.dirname(path)
+                    if path not in backups and pattern.search(file) and not file.endswith(".part"):
+                        backups[path] = Backup(path=path, file=file, folder=folder.removeprefix(data), size=int(size),
+                                               created=int(created), gamefleet=folder == world.copies)
         return locations, sorted(backups.values(), key=lambda b: b.created, reverse=True)
 
     async def find(self, world: World, path: str) -> Backup:
-        """The listed backup at `path`; nothing outside the backup folders can be read or restored."""
+        """The listed backup at `path`. Nothing outside the backup folders can be read or restored."""
         for backup in (await self.list(world))[1]:
             if backup.path == path:
                 return backup
@@ -509,45 +501,30 @@ class BackupService:
         """The backup's bytes and size, unwrapped from Docker's tar stream."""
         backup = await self.find(world, path)
         stream, stat = await docker_service.get_archive(world.server.container_name, backup.path)
-
-        def unwrap() -> Iterator[bytes]:
-            with tarfile.open(fileobj=_ChunkReader(stream), mode="r|") as tar:
-                member = tar.next()
-                f = tar.extractfile(member) if member else None
-                while f and (chunk := f.read(CHUNK)):
-                    yield chunk
-        return unwrap(), int(stat.get("size") or 0)
+        return _untar(stream), int(stat.get("size") or 0)
 
     async def _fetch(self, world: World, path: str) -> str:
         """Copy a backup out of the container into a temporary file here."""
         stream, _ = await docker_service.get_archive(world.server.container_name, path)
 
         def copy() -> str:
-            out = tempfile.NamedTemporaryFile(prefix="gamefleet-restore-", delete=False)
-            try:
-                with out, tarfile.open(fileobj=_ChunkReader(stream), mode="r|") as tar:
-                    member = tar.next()
-                    f = tar.extractfile(member) if member else None
-                    if f is None:
-                        raise BackupError("The backup could not be read.")
-                    while chunk := f.read(CHUNK):
-                        out.write(chunk)
-            except BaseException:
-                os.unlink(out.name)
-                raise
+            with tempfile.NamedTemporaryFile(prefix=TEMP_PREFIX, delete=False) as out:
+                try:
+                    out.writelines(_untar(stream))
+                except BaseException:
+                    os.unlink(out.name)
+                    raise
             return out.name
         return await asyncio.to_thread(copy)
 
-    # ---- jobs ----
-
-    def _start(self, server: GameServer, job: BackupJob, coro) -> BackupJob:
+    def _start(self, server: GameServer, job: BackupJob, coro: Coroutine[Any, Any, None]) -> BackupJob:
         current = self.jobs.get(server.id)
         if current and current.finished_at is None:
             coro.close()
             raise BackupError("A restore is already running for this server.")
         self.jobs[server.id] = job
 
-        async def guarded():
+        async def guarded() -> None:
             try:
                 await coro
                 job.phase = "done"
@@ -576,15 +553,15 @@ class BackupService:
         stem = re.sub(r"[^A-Za-z0-9 ._-]+", "_", stem).strip(" .") or "world"
         return f"{stem}-before-restore-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
 
-    async def _restore(self, world: World, job: BackupJob, keep_copy: bool, plan: Optional[Plan] = None,
-                       path: Optional[str] = None, backup: Optional[Backup] = None) -> None:
+    async def _restore(self, world: World, job: BackupJob, keep_copy: bool, plan: Plan | None = None,
+                       path: str | None = None, backup: Backup | None = None) -> None:
         name = world.server.container_name
         was_running = world.running
         touched = False
+        # A copy GameFleet kept is restored as it is. Anything else is copied here and checked before the server
+        # is touched.
+        own_copy = backup is not None and backup.gamefleet
         try:
-            # A copy GameFleet kept is restored as it was; anything else is copied here and checked first,
-            # before the server is touched.
-            own_copy = backup is not None and backup.gamefleet
             if backup is not None and not own_copy:
                 path = await self._fetch(world, backup.path)
                 plan = await asyncio.to_thread(plan_upload, world, path, backup.file)
@@ -592,10 +569,10 @@ class BackupService:
                 job.phase = "stopping"
                 await docker_service.power(name, "stop")
                 world.running = False
-            if keep_copy:
-                job.phase = "snapshot"
-                file = self._copy_name(world)
-                async with self._shell(world) as run:
+            async with _shell(world) as run:
+                if keep_copy:
+                    job.phase = "snapshot"
+                    file = self._copy_name(world)
                     try:
                         await run(SNAPSHOT, T=world.target, B=world.copies, F=file, K=world.layout.kind)
                         job.snapshot = file
@@ -603,9 +580,9 @@ class BackupService:
                         if "does not exist" not in str(exc):
                             raise
                         job.warning = "There was no world to keep a copy of."
-            job.phase = "applying"
-            staging = posixpath.join(posixpath.dirname(world.target) if world.layout.kind == "dir" else world.target, STAGING)
-            async with self._shell(world) as run:
+                job.phase = "applying"
+                parent = posixpath.dirname(world.target) if world.layout.kind == "dir" else world.target
+                staging = posixpath.join(parent, STAGING)
                 await run(MKDIR, S=staging)
                 if plan is not None:
                     await docker_service.put_archive(name, staging, tar_stream(plan.files))
@@ -628,10 +605,8 @@ class BackupService:
             if plan is not None:
                 plan.cleanup()
             if path:
-                try:
+                with suppress(OSError):
                     os.unlink(path)
-                except OSError:
-                    pass
 
 
 class _ChunkReader:

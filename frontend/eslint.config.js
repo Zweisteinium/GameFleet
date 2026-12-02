@@ -9,7 +9,7 @@ import { loadConfig } from '@sveltejs/load-config';
 
 const svelteConfig = (await loadConfig('./', { traverse: false }))?.config;
 
-// The repository's .gitignore lives one level up; its patterns (node_modules, .svelte-kit, build) apply here too.
+// The repository's .gitignore is one level up.
 const gitignorePath = fileURLToPath(new URL('../.gitignore', import.meta.url));
 
 export default defineConfig(
@@ -23,11 +23,8 @@ export default defineConfig(
 		languageOptions: {
 			globals: { ...globals.browser, ...globals.node }
 		},
-		rules: {
-			// typescript-eslint strongly recommend that you do not use the no-undef lint rule on TypeScript projects.
-			// see: https://typescript-eslint.io/troubleshooting/faqs/eslint/#i-get-errors-from-the-no-undef-rule-about-global-variables-not-being-defined-even-though-there-are-no-typescript-errors
-			'no-undef': 'off'
-		}
+		// TypeScript checks undefined names itself; typescript-eslint advises turning this off.
+		rules: { 'no-undef': 'off' }
 	},
 	{
 		files: ['**/*.svelte', '**/*.svelte.ts', '**/*.svelte.js'],

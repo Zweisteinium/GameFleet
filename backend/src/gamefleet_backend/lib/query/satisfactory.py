@@ -1,38 +1,38 @@
+"""Satisfactory: the dedicated server's HTTPS API, as an anonymous client."""
 import asyncio
-from typing import cast, TypedDict
+from typing import Any
 
-from satisfactory_api_client import SatisfactoryAPI
-from satisfactory_api_client.exceptions import APIError
-from satisfactory_api_client.data.minimum_privilege_level import MinimumPrivilegeLevel
+import aiohttp
 
 from gamefleet_backend.models.server_info import SatisfactoryServerInfo, ServerStatus
 from .common import info_from_exception
 
 
-class ServerGameState(TypedDict):
-    activeSessionName: str
-    numConnectedPlayers: int
-    playerLimit: int
-    techTier: int
-    activeSchematic: str
-    gamePhase: str
-    isGameRunning: bool
-    totalGameDuration: int
-    isGamePaused: bool
-    averageTickRate: float
-    autoLoadSessionName: str
+class APIError(Exception):
+    """An error the server API answered with."""
 
 
-def _query_sync(address: str, port: int) -> ServerGameState:
-    api = SatisfactoryAPI(host=address, port=port, skip_ssl_verification=True)  # dedicated servers use self-signed certs
-    api.passwordless_login(MinimumPrivilegeLevel.CLIENT)
-    return cast(ServerGameState, api.query_server_state().data["serverGameState"])
+async def _call(session: aiohttp.ClientSession, url: str, function: str, data: dict | None = None,
+                token: str | None = None) -> dict[str, Any]:
+    payload = {"function": function} if data is None else {"function": function, "data": data}
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    # Dedicated servers use a self-signed certificate.
+    async with session.post(url, json=payload, headers=headers, ssl=False) as response:
+        if response.status == 204:
+            return {}
+        body = await response.json(content_type=None)
+        if response.status != 200 or body.get("errorCode"):
+            raise APIError(f"{body.get('errorCode')}: {body.get('errorMessage')}")
+        return body["data"]
 
 
 async def get_satisfactory_server_info(address: str, port: int = 7777) -> SatisfactoryServerInfo:
+    url = f"https://{address}:{port}/api/v1"
     try:
-        # The client library is synchronous (requests), so keep it off the event loop.
-        state = await asyncio.wait_for(asyncio.to_thread(_query_sync, address, port), 15)
+        async with asyncio.timeout(15), aiohttp.ClientSession() as session:
+            login = await _call(session, url, "PasswordlessLogin", {"MinimumPrivilegeLevel": "Client"})
+            token = login["authenticationToken"]
+            state = (await _call(session, url, "QueryServerState", token=token))["serverGameState"]
     except APIError as exc:
         return SatisfactoryServerInfo(status=ServerStatus.UNKNOWN, error_message=f"Server API error: {exc}")
     except Exception as exc:

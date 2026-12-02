@@ -20,7 +20,7 @@
 			copied = true;
 			setTimeout(() => (copied = false), 2000);
 		} catch {
-			// Clipboard access can be refused; the codes stay on screen and can be downloaded.
+			// Clipboard access can be refused. The codes stay on screen and can be downloaded.
 		}
 	}
 

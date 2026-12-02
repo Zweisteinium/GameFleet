@@ -1,10 +1,12 @@
-"""Syntax checks for the raw file editor. Each problem names a line and column (1-based) so the editor can mark
-the spot. Errors are files the game or compose cannot read (broken JSON or YAML) and refuse a save; warnings
-are likely mistakes in formats that accept almost anything (properties, ini) and only inform.
+"""Syntax checks for the raw file editor, each problem at a 1-based line and column.
+
+Errors (broken JSON or YAML: the game or compose cannot read the file) refuse a save. Warnings (likely mistakes
+in formats that accept almost anything: properties, ini) only inform.
 """
 import json
+import posixpath
 import re
-from typing import Literal, Optional
+from typing import Literal
 
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
@@ -12,44 +14,34 @@ from ruamel.yaml.error import MarkedYAMLError
 
 from gamefleet_backend.models.config_info import FileProblem
 
-Kind = Literal["yaml", "json", "properties", "ini", "text"]
+type Kind = Literal["yaml", "json", "properties", "ini", "text"]
+KINDS: dict[str, Kind] = {".yml": "yaml", ".yaml": "yaml", ".json": "json", ".properties": "properties", ".ini": "ini"}
 MAX_PROBLEMS = 50
 
 
 def kind_of(path: str) -> Kind:
-    name = path.rsplit("/", 1)[-1].lower()
-    if name.endswith((".yml", ".yaml")):
-        return "yaml"
-    if name.endswith(".json"):
-        return "json"
-    if name.endswith(".properties"):
-        return "properties"
-    if name.endswith(".ini"):
-        return "ini"
-    return "text"
+    return KINDS.get(posixpath.splitext(path)[1].lower(), "text")
 
 
-def check(kind: Kind, text: str, service: Optional[str] = None) -> list[FileProblem]:
-    """`service`: for a compose file, the service the server runs as; the file must still define it."""
-    if kind == "json":
-        problems = _json(text)
-    elif kind == "yaml":
-        problems = _yaml(text, service)
-    elif kind == "properties":
-        problems = _properties(text)
-    elif kind == "ini":
-        problems = _ini(text)
-    else:
-        problems = []
+def check(kind: Kind, text: str, service: str | None = None) -> list[FileProblem]:
+    """`service`: for a compose file, the service the server runs as. The file must still define it."""
+    match kind:
+        case "json":
+            problems = _json(text)
+        case "yaml":
+            problems = _yaml(text, service)
+        case "properties":
+            problems = _properties(text)
+        case "ini":
+            problems = _ini(text)
+        case _:
+            problems = []
     return problems[:MAX_PROBLEMS]
 
 
-def first_error(problems: list[FileProblem]) -> Optional[str]:
+def first_error(problems: list[FileProblem]) -> str | None:
     """The first error as one sentence for a refused save, or None."""
-    for p in problems:
-        if p.severity == "error":
-            return f"Line {p.line}, column {p.column}: {p.message}"
-    return None
+    return next((f"Line {p.line}, column {p.column}: {p.message}" for p in problems if p.severity == "error"), None)
 
 
 def _json(text: str) -> list[FileProblem]:
@@ -60,7 +52,7 @@ def _json(text: str) -> list[FileProblem]:
     return []
 
 
-def _yaml(text: str, service: Optional[str]) -> list[FileProblem]:
+def _yaml(text: str, service: str | None) -> list[FileProblem]:
     try:
         document = YAML(typ="rt").load(text)
     except DuplicateKeyError as exc:
@@ -101,20 +93,19 @@ def _yaml_message(exc: MarkedYAMLError) -> str:
     return message
 
 
-# Java properties: the key ends at the first unescaped '=', ':' or whitespace; '#' and '!' start a comment.
+# Java properties: the key ends at the first unescaped '=', ':' or whitespace. '#' and '!' start a comment.
 _PROPERTY_KEY = re.compile(r"^\s*((?:\\.|[^=:\s\\])+)\s*([=:]?)")
 
 
 def _properties(text: str) -> list[FileProblem]:
     problems: list[FileProblem] = []
     seen: dict[str, int] = {}
-    lines = text.split("\n")
     continued = False
-    for number, line in enumerate(lines, 1):
-        stripped = line.strip()
+    for number, line in enumerate(text.split("\n"), 1):
         if continued:  # the previous line ended in an odd number of backslashes
             continued = _continues(line)
             continue
+        stripped = line.strip()
         if not stripped or stripped[0] in "#!":
             continue
         continued = _continues(line)
@@ -122,7 +113,7 @@ def _properties(text: str) -> list[FileProblem]:
         if not match:
             continue
         key = match.group(1)
-        # "key value" is valid too: whitespace alone separates; only a bare key has no value at all.
+        # "key value" is valid too: whitespace alone separates. Only a bare key has no value at all.
         if not match.group(2) and not line[match.end():].strip():
             problems.append(FileProblem(line=number, column=match.start(1) + 1, severity="warning",
                                         message=f"No '=' on this line: {key} is read as a key without a value."))
@@ -134,8 +125,7 @@ def _properties(text: str) -> list[FileProblem]:
 
 
 def _continues(line: str) -> bool:
-    trailing = len(line) - len(line.rstrip("\\"))
-    return trailing % 2 == 1
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
 
 
 def _ini(text: str) -> list[FileProblem]:
@@ -168,8 +158,5 @@ def _sentence(text: str) -> str:
     return text if text.endswith(".") else text + "."
 
 
-def _line_of(text: str, pattern: str) -> Optional[int]:
-    for number, line in enumerate(text.split("\n"), 1):
-        if re.match(pattern, line):
-            return number
-    return None
+def _line_of(text: str, pattern: str) -> int | None:
+    return next((number for number, line in enumerate(text.split("\n"), 1) if re.match(pattern, line)), None)

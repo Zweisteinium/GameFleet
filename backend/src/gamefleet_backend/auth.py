@@ -1,30 +1,21 @@
-"""Login for the dashboard: password plus a one-time code from an authenticator app.
+"""Dashboard sign-in: a password, then a code from an authenticator app.
 
-Users come from the GAMEFLEET_USERS environment variable (``name:password,name2:password2``) or are invited
-from the command line; there is no registration. A password in GAMEFLEET_USERS may be given in plain text or
-as an scrypt hash produced by ``python -m gamefleet_backend.auth hash``.
+Users come from GAMEFLEET_USERS (``name:password,...``, plain or scrypt hashes from ``python -m
+gamefleet_backend.auth hash``) or are invited from the command line into the database. There is no registration.
+An invite is a one-time link whose holder chooses a password and sets up an authenticator. Both take effect with
+the first confirmed code. Inviting an invited user again replaces both.
 
-An invite (``python -m gamefleet_backend.auth invite <user>``) is a one-time link, valid for INVITE_HOURS. Its
-holder chooses the password and sets up the authenticator in one go; both take effect only when the first code
-is confirmed. Invited users live in the database (db/models/user_security.py), so adding or removing one needs
-no restart. Inviting an existing invited user again lets them choose a new password and authenticator.
+The password yields a short-lived challenge, a code turns it into a session token. A user without an authenticator
+sets one up in that step and gets single-use recovery codes. A lost one is reset on the host (``reset-2fa``).
+Tokens are stateless HMACs keyed by GAMEFLEET_SECRET, the user and their password entry, so a new password ends
+the user's sessions. "sign out everywhere" stores a cut-off time.
 
-Signing in takes two steps. The password gives a short-lived challenge; the code from the authenticator turns
-it into a session token. A user without an authenticator sets one up in that second step (QR code, then a
-code to confirm it) and gets ten single-use recovery codes. There is no way around the second factor: a lost
-authenticator is reset on the host with ``python -m gamefleet_backend.auth reset-2fa <user>``.
-
-Tokens are stateless HMACs, signed with a key derived from GAMEFLEET_SECRET, the user name and the user's
-password entry, so changing a password ends that user's sessions. "Sign out everywhere" stores a moment
-before which session tokens are refused (db/models/user_security.py).
-
-Visitors without a token are in public mode: they see the servers flagged ``is_public`` and nothing that
-changes or reveals the host (see ``is_admin``). If no users are configured, nobody can log in: in development
-mode every endpoint is then open to everyone, in production the dashboard stays read-only. The API says so in
-``/api/auth/me`` and the frontend shows a warning.
+Visitors without a token see only public servers. Without configured users nobody can sign in: development mode
+then opens everything, production stays read-only.
 """
 import asyncio
 import base64
+import getpass
 import hashlib
 import hmac
 import ipaddress
@@ -35,10 +26,11 @@ import re
 import secrets
 import sys
 import time
+import weakref
 from dataclasses import dataclass
-from typing import Optional
+from typing import Annotated
 
-from fastapi import Depends, HTTPException, Query, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from gamefleet_backend import totp
@@ -52,16 +44,18 @@ SESSION_HOURS = int(os.getenv("GAMEFLEET_SESSION_HOURS", "24"))
 TOKEN_TTL = SESSION_HOURS * 3600
 CHALLENGE_TTL = 300  # seconds between the password and the code
 ENROLL_TTL = 600  # seconds to scan the QR code and confirm it
+DOWNLOAD_TTL = 600
 INVITE_HOURS = 24
 PASSWORD_MIN_LENGTH = 10  # for passwords chosen on the invite page
-# Names of invited users; GAMEFLEET_USERS is looser for compatibility.
+# Invited user names. GAMEFLEET_USERS is looser for compatibility.
 INVITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
-# Address of the dashboard, only used to print complete invite links.
+# Only used to print complete invite links.
 PUBLIC_URL = os.getenv("GAMEFLEET_URL", "").strip().rstrip("/")
 HASH_PREFIX = "scrypt$"
+SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 
-# Token kinds; the kind is part of the signed text and of the key, so one kind never passes for another.
-# INVITE is the enrollment challenge of the invite page.
+# Token kinds. The kind is signed and part of the key, so one kind never passes for another. INVITE is the
+# enrollment challenge of the invite page.
 SESSION, CHALLENGE, ENROLL, INVITE = "s", "mfa", "enroll", "invite"
 
 
@@ -73,50 +67,52 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
+def _mac(key: bytes, data: bytes) -> bytes:
+    return hmac.digest(key, data, "sha256")
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-    return f"{HASH_PREFIX}{_b64(salt)}${_b64(digest)}"
+    return f"{HASH_PREFIX}{_b64(salt)}${_b64(hashlib.scrypt(password.encode(), salt=salt, **SCRYPT))}"
 
 
 def verify_password(password: str, stored: str) -> bool:
-    if stored.startswith(HASH_PREFIX):
-        try:
-            salt, digest = stored[len(HASH_PREFIX):].split("$", 1)
-            expected = _unb64(digest)
-            actual = hashlib.scrypt(password.encode(), salt=_unb64(salt), n=2**14, r=8, p=1)
-            return hmac.compare_digest(actual, expected)
-        except (ValueError, TypeError):
-            return False
-    return hmac.compare_digest(password.encode(), stored.encode())
+    """Check against a hash from `hash_password`."""
+    if not stored.startswith(HASH_PREFIX):
+        return False
+    try:
+        salt, digest = stored.removeprefix(HASH_PREFIX).split("$", 1)
+        return hmac.compare_digest(hashlib.scrypt(password.encode(), salt=_unb64(salt), **SCRYPT), _unb64(digest))
+    except ValueError:
+        return False
 
 
 def _load_users() -> dict[str, str]:
     users: dict[str, str] = {}
-    for entry in os.getenv("GAMEFLEET_USERS", "").split(","):
-        entry = entry.strip()
-        if not entry:
+    for index, entry in enumerate(os.getenv("GAMEFLEET_USERS", "").split(","), 1):
+        if not (entry := entry.strip()):
             continue
         name, sep, password = entry.partition(":")
         name = name.strip()
+        # Entries are logged by position only: a password containing ',' splits into pieces.
         if not sep or not name or not password:
-            log.warning("Ignoring malformed GAMEFLEET_USERS entry %r (expected name:password)", name)
-            continue
-        if "|" in name or len(name) > 100:
-            log.warning("Ignoring GAMEFLEET_USERS entry %r: names must not contain | or exceed 100 characters", name)
-            continue
-        users[name] = password
+            log.warning("Ignoring malformed GAMEFLEET_USERS entry %d (expected name:password)", index)
+        elif "|" in name or len(name) > 100:
+            log.warning("Ignoring GAMEFLEET_USERS entry %d: names must not contain | or exceed 100 characters", index)
+        else:
+            users[name] = password
     return users
 
 
 USERS = _load_users()
 AUTH_ENABLED = bool(USERS)
-# Without users nobody can log in. Only a development setup treats everyone as an admin then.
+# Without users nobody can sign in. Only development mode then treats everyone as an admin.
 OPEN_ACCESS = not AUTH_ENABLED and DEV
 PLAIN_PASSWORDS = sorted(name for name, stored in USERS.items() if not stored.startswith(HASH_PREFIX))
-# Plain-text passwords are checked against a hash made at startup, so every check costs the same scrypt time
-# and a wrong user name cannot be told apart from a wrong password.
+# Plain passwords are checked against a hash made at startup, so every check costs the same scrypt time and a
+# wrong user name cannot be told apart from a wrong password.
 _CHECK = {name: stored if stored.startswith(HASH_PREFIX) else hash_password(stored) for name, stored in USERS.items()}
+_DUMMY_HASH = hash_password(secrets.token_hex(8))
 
 _secret = os.getenv("GAMEFLEET_SECRET")
 SECRET_GENERATED = not _secret
@@ -128,67 +124,53 @@ class ConfigurationError(RuntimeError):
 
 
 def log_startup_state() -> None:
-    """Called once by the app on startup (not at import, so the CLI below stays quiet)."""
+    """Called by the app on startup, not at import, so the CLI stays quiet."""
     if OPEN_ACCESS:
         log.warning("GAMEFLEET_USERS is not set: the dashboard and API are open to anyone who can reach them")
-    elif not AUTH_ENABLED:
-        log.error("GAMEFLEET_USERS is not set: nobody can log in, the dashboard is read-only until users are configured")
-    else:
-        if SECRET_GENERATED:
-            # The secret also derives the authenticator keys: a new one on every start would lock everyone out.
-            if not DEV:
-                raise ConfigurationError("GAMEFLEET_SECRET must be set when GAMEFLEET_USERS is: it signs logins and "
-                                         "derives the two-factor keys (generate one with: openssl rand -hex 32)")
-            log.warning("GAMEFLEET_SECRET is not set; logins and authenticators will not survive a restart")
-        elif len(SECRET) < 32:
-            log.warning("GAMEFLEET_SECRET is short; use at least 32 random characters (openssl rand -hex 32)")
-        if PLAIN_PASSWORDS:
-            log.warning("Plain-text password in GAMEFLEET_USERS for %s; store an scrypt hash instead (make hash)",
-                        ", ".join(PLAIN_PASSWORDS))
-        log.info("Authentication with two factors enabled for %d user(s)", len(USERS))
+        return
+    if not AUTH_ENABLED:
+        log.error("GAMEFLEET_USERS is not set: nobody can log in, "
+                  "the dashboard is read-only until users are configured")
+        return
+    if SECRET_GENERATED:
+        # The secret also derives the authenticator keys: a new one on every start would lock everyone out.
+        if not DEV:
+            raise ConfigurationError("GAMEFLEET_SECRET must be set when GAMEFLEET_USERS is: it signs logins and "
+                                     "derives the two-factor keys (generate one with: openssl rand -hex 32)")
+        log.warning("GAMEFLEET_SECRET is not set; logins and authenticators will not survive a restart")
+    elif len(SECRET) < 32:
+        log.warning("GAMEFLEET_SECRET is short; use at least 32 random characters (openssl rand -hex 32)")
+    if PLAIN_PASSWORDS:
+        log.warning("Plain-text password in GAMEFLEET_USERS for %s; store an scrypt hash instead (make hash)",
+                    ", ".join(PLAIN_PASSWORDS))
+    log.info("Authentication with two factors enabled for %d user(s)", len(USERS))
 
 
-_DUMMY_HASH = hash_password(secrets.token_hex(8))
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class User:
     name: str
 
 
-# ---- keys and tokens -------------------------------------------------------------------------------------
-
 def _key(*parts: str) -> bytes:
-    return hmac.new(SECRET, "|".join(parts).encode(), hashlib.sha256).digest()
+    return _mac(SECRET, "|".join(parts).encode())
 
 
-async def password_entry(username: str) -> Optional[str]:
-    """The user's entry in GAMEFLEET_USERS, else an invited user's password hash; None for nobody."""
-    if username in USERS:
-        return USERS[username]
-    return await account_service.password_hash(username)
-
-
-async def _binding(kind: str, username: str) -> Optional[str]:
-    """What a token of this kind is bound to; when it changes, the token stops working. Invite tokens are
-    bound to the open invite (using or replacing it ends them), all others to the user's password."""
+async def _binding(kind: str, username: str) -> str | None:
+    """What a token is bound to. When it changes, the token dies. None for nobody. Invite challenges are bound
+    to the open invite (using or replacing it ends them), all other tokens to the user's password entry."""
     if kind == INVITE:
         row = await account_service.get(username)
         return row.invite_hash if row.invite_hash and row.invite_expires > time.time() else None
-    return await password_entry(username)
-
-
-def _user_key(kind: str, username: str, binding: str) -> bytes:
-    return _key("token", kind, username, binding)
+    return USERS[username] if username in USERS else await account_service.password_hash(username)
 
 
 def totp_key(username: str, nonce: str) -> bytes:
-    """The authenticator key of a user: derived, never stored (see UserSecurity.totp_nonce)."""
+    """Derived, never stored (see UserSecurity.totp_nonce)."""
     return _key("totp", username, nonce)[:20]
 
 
 def recovery_hash(username: str, code: str) -> str:
-    return hmac.new(_key("recovery", username), totp.normalize_recovery(code).encode(), hashlib.sha256).hexdigest()
+    return _mac(_key("recovery", username), totp.normalize_recovery(code).encode()).hex()
 
 
 def now_ms() -> int:
@@ -196,56 +178,47 @@ def now_ms() -> int:
 
 
 async def _sign(kind: str, username: str, fields: list[str], ttl: int) -> tuple[str, int]:
-    binding = await _binding(kind, username)
-    if binding is None:
+    if (binding := await _binding(kind, username)) is None:
         raise ValueError(f"No user {username!r} to sign a token for")
     expires_at = int(time.time()) + ttl
     payload = "|".join([kind, username, *fields, str(expires_at)]).encode()
-    signature = hmac.new(_user_key(kind, username, binding), payload, hashlib.sha256).digest()
-    return f"{_b64(payload)}.{_b64(signature)}", expires_at
+    return f"{_b64(payload)}.{_b64(_mac(_key('token', kind, username, binding), payload))}", expires_at
 
 
-async def _open(token: str, *kinds: str) -> Optional[tuple[str, str, list[str]]]:
-    """(kind, user name, fields) of a valid, unexpired token of one of these kinds; None for anything else."""
+async def _open(token: str, *kinds: str) -> tuple[str, str, list[str]] | None:
+    """(kind, user name, fields) of a valid, unexpired token of one of these kinds."""
     try:
         payload_b64, signature_b64 = token.split(".", 1)
         payload, signature = _unb64(payload_b64), _unb64(signature_b64)
-        parts = payload.decode().split("|")
-        if len(parts) < 3 or parts[0] not in kinds or int(parts[-1]) < time.time():
+        kind, username, *fields, expires_at = payload.decode().split("|")
+        if kind not in kinds or int(expires_at) < time.time():
             return None
-    except (ValueError, TypeError, UnicodeDecodeError):
+    except ValueError:
         return None
-    kind, username = parts[0], parts[1]
     binding = await _binding(kind, username)
-    if binding is None:
+    if binding is None or not hmac.compare_digest(_mac(_key("token", kind, username, binding), payload), signature):
         return None
-    expected = hmac.new(_user_key(kind, username, binding), payload, hashlib.sha256).digest()
-    if not hmac.compare_digest(expected, signature):
-        return None
-    return kind, username, parts[2:-1]
+    return kind, username, fields
 
 
 async def create_token(username: str) -> tuple[str, int]:
-    """A session token. It carries the moment it was issued, which "sign out everywhere" compares against."""
+    """A session token. It carries its issue time, which "sign out everywhere" compares against."""
     return await _sign(SESSION, username, [str(now_ms())], TOKEN_TTL)
 
 
-async def verify_token(token: str) -> Optional[User]:
-    opened = await _open(token, SESSION)
-    if opened is None:
+async def verify_token(token: str) -> User | None:
+    if (opened := await _open(token, SESSION)) is None:
         return None
     _, username, fields = opened
     try:
         issued = int(fields[0])
-    except (IndexError, ValueError):
+    except IndexError, ValueError:
         return None
-    if issued < await account_service.valid_after(username):
-        return None
-    return User(name=username)
+    return User(username) if issued >= await account_service.valid_after(username) else None
 
 
 async def create_challenge(username: str) -> tuple[str, int]:
-    """Proof that the password was right, valid for a few minutes, to be completed with a code."""
+    """Proof of the right password for a few minutes, to be completed with a code."""
     return await _sign(CHALLENGE, username, [], CHALLENGE_TTL)
 
 
@@ -257,10 +230,9 @@ async def create_enrollment(username: str, kind: str = ENROLL) -> tuple[str, int
     return token, expires_at, nonce
 
 
-async def open_challenge(token: str) -> Optional[tuple[str, str, Optional[str]]]:
-    """(kind, user name, nonce for an enrollment) of a valid challenge token."""
-    opened = await _open(token, CHALLENGE, ENROLL, INVITE)
-    if opened is None:
+async def open_challenge(token: str) -> tuple[str, str, str | None] | None:
+    """(kind, user name, nonce of an enrollment) of a valid challenge token."""
+    if (opened := await _open(token, CHALLENGE, ENROLL, INVITE)) is None:
         return None
     kind, username, fields = opened
     if kind == CHALLENGE:
@@ -268,34 +240,27 @@ async def open_challenge(token: str) -> Optional[tuple[str, str, Optional[str]]]
     return (kind, username, fields[0]) if len(fields) == 1 else None
 
 
-DOWNLOAD_TTL = 600  # seconds a download link stays valid
-
-
 def create_download_token(server_id: str, path: str) -> tuple[str, int]:
-    """A link token for one backup of one server; it cannot be used for anything else and expires soon,
-    unlike the session token, which must not end up in URLs and access logs."""
+    """A short-lived link token for one backup of one server. Session tokens must stay out of URLs and logs."""
     expires_at = int(time.time()) + DOWNLOAD_TTL
     payload = f"dl|{server_id}|{expires_at}|{path}".encode()
-    signature = hmac.new(_key("download"), payload, hashlib.sha256).digest()
-    return f"{_b64(payload)}.{_b64(signature)}", expires_at
+    return f"{_b64(payload)}.{_b64(_mac(_key('download'), payload))}", expires_at
 
 
 def verify_download_token(token: str, server_id: str, path: str) -> bool:
     try:
         payload_b64, signature_b64 = token.split(".", 1)
         payload = _unb64(payload_b64)
-        if not hmac.compare_digest(hmac.new(_key("download"), payload, hashlib.sha256).digest(), _unb64(signature_b64)):
+        if not hmac.compare_digest(_mac(_key("download"), payload), _unb64(signature_b64)):
             return False
         kind, token_server, expires_at, token_path = payload.decode().split("|", 3)
         return kind == "dl" and token_server == server_id and token_path == path and int(expires_at) >= time.time()
-    except (ValueError, TypeError, UnicodeDecodeError):
+    except ValueError:
         return False
 
 
-# ---- second factor ---------------------------------------------------------------------------------------
-
 class AlreadyEnrolled(Exception):
-    """An enrollment challenge for a user who has set up an authenticator in the meantime."""
+    """An enrollment challenge of a user who has set up an authenticator meanwhile."""
 
 
 def _new_recovery_codes(username: str) -> tuple[list[str], str]:
@@ -310,16 +275,15 @@ async def check_second_factor(username: str, code: str, allow_recovery: bool = T
         if not row.totp_nonce:
             return False
         if totp.is_code(text):
-            step = totp.match(totp_key(username, row.totp_nonce), text, row.totp_last_step)
-            if step is None:
+            if (step := totp.match(totp_key(username, row.totp_nonce), text, row.totp_last_step)) is None:
                 return False
             row.totp_last_step = step
             return True
         if not allow_recovery:
             return False
         stored = json.loads(row.recovery_codes or "[]")
-        digest = recovery_hash(username, text)
-        if digest not in stored:
+        # Plain membership is fine: the codes are compared as HMACs, which a guesser cannot steer.
+        if (digest := recovery_hash(username, text)) not in stored:
             return False
         stored.remove(digest)
         row.recovery_codes = json.dumps(stored)
@@ -327,14 +291,13 @@ async def check_second_factor(username: str, code: str, allow_recovery: bool = T
         return True
 
 
-async def enroll(username: str, nonce: str, code: str) -> Optional[list[str]]:
-    """Store the authenticator after its first code; returns the recovery codes, None for a wrong code.
-    Ends every earlier session of the user, which were all made without a second factor."""
+async def enroll(username: str, nonce: str, code: str) -> list[str] | None:
+    """Store the authenticator after its first code: the recovery codes, None for a wrong code. Ends every
+    earlier session of the user, all made without a second factor."""
     async with account_service.locked(username) as row:
         if row.totp_nonce:
-            raise AlreadyEnrolled()
-        step = totp.match(totp_key(username, nonce), code, 0)
-        if step is None:
+            raise AlreadyEnrolled
+        if (step := totp.match(totp_key(username, nonce), code, 0)) is None:
             return None
         codes, hashes = _new_recovery_codes(username)
         row.totp_nonce, row.totp_last_step, row.recovery_codes = nonce, step, hashes
@@ -343,8 +306,8 @@ async def enroll(username: str, nonce: str, code: str) -> Optional[list[str]]:
     return codes
 
 
-async def renew_recovery_codes(username: str, code: str) -> Optional[list[str]]:
-    """Replace the recovery codes; needs a current authenticator code (a recovery code is not enough)."""
+async def renew_recovery_codes(username: str, code: str) -> list[str] | None:
+    """Replace the recovery codes. Needs a current authenticator code, a recovery code is not enough."""
     if not await check_second_factor(username, code, allow_recovery=False):
         return None
     codes, hashes = _new_recovery_codes(username)
@@ -365,25 +328,23 @@ async def sign_out_everywhere(username: str) -> None:
     log.info("User %r ended all sessions", username)
 
 
-# ---- invites ---------------------------------------------------------------------------------------------
-
 class InviteError(Exception):
-    """An invite that cannot be created or used, or a password the invite page does not accept. The message
-    is meant for the person in front of it."""
+    """An invite that cannot be created or used, or a password the invite page refuses. The message is meant
+    for the person in front of it."""
 
 
 def _invite_hash(token: str) -> str:
-    return hmac.new(_key("invite"), token.encode(), hashlib.sha256).hexdigest()
+    return _mac(_key("invite"), token.encode()).hex()
 
 
 def invite_link(token: str) -> str:
-    # The token goes after '#': browsers do not send that part, so it stays out of proxy and access logs.
+    # Browsers do not send the part after '#', so the token stays out of proxy and access logs.
     return f"{PUBLIC_URL}/invite#{token}"
 
 
 async def create_invite(username: str) -> tuple[str, int]:
-    """A one-time invite for a new user, or a fresh password and authenticator for an invited one:
-    (token for the link, expiry). Replaces any open invite of that user."""
+    """A one-time invite for a new user, or a new password and authenticator for an invited one: (token for
+    the link, expiry). Replaces any open invite of that user."""
     if not INVITE_NAME.fullmatch(username):
         raise InviteError("Names are 1-32 letters, digits, '.', '_' or '-', starting with a letter or digit")
     if username in USERS:
@@ -396,8 +357,8 @@ async def create_invite(username: str) -> tuple[str, int]:
     return token, expires_at
 
 
-async def open_invite(token: str) -> Optional[tuple[str, int]]:
-    """(user name, expiry) of an open invite; None for an unknown, used or expired one."""
+async def open_invite(token: str) -> tuple[str, int] | None:
+    """(user name, expiry) of an open invite. None for an unknown, used or expired one."""
     if not token or len(token) > 200:
         return None
     row = await account_service.find_invite(_invite_hash(token))
@@ -406,7 +367,7 @@ async def open_invite(token: str) -> Optional[tuple[str, int]]:
     return row.username, row.invite_expires
 
 
-def password_problem(username: str, password: str) -> Optional[str]:
+def password_problem(username: str, password: str) -> str | None:
     if len(password) < PASSWORD_MIN_LENGTH:
         return f"Use at least {PASSWORD_MIN_LENGTH} characters."
     if password.strip().lower() == username.lower():
@@ -414,12 +375,11 @@ def password_problem(username: str, password: str) -> Optional[str]:
     return None
 
 
-async def accept_invite(token: str, password: str) -> Optional[tuple[str, str, int, str]]:
-    """First step on the invite page: keep the chosen password (it takes effect with the authenticator) and
-    return (user name, INVITE challenge, its expiry, nonce of the new key). None for an unusable invite;
-    InviteError for a password that is not accepted."""
-    opened = await open_invite(token)
-    if opened is None:
+async def accept_invite(token: str, password: str) -> tuple[str, str, int, str] | None:
+    """First step on the invite page: keep the chosen password until the authenticator is confirmed and return
+    (user name, INVITE challenge, its expiry, nonce of the new key). None for an unusable invite, InviteError
+    for a refused password."""
+    if (opened := await open_invite(token)) is None:
         return None
     username, _ = opened
     if problem := password_problem(username, password):
@@ -434,15 +394,14 @@ async def accept_invite(token: str, password: str) -> Optional[tuple[str, str, i
     return username, challenge, expires_at, nonce
 
 
-async def finish_invite(username: str, nonce: str, code: str) -> Optional[list[str]]:
-    """Last step on the invite page: the first code of the new authenticator. Sets the password and the
-    authenticator, closes the invite and ends earlier sessions of the user. Returns the recovery codes, None
-    for a wrong code; InviteError when the invite was used, replaced or has expired meanwhile."""
+async def finish_invite(username: str, nonce: str, code: str) -> list[str] | None:
+    """Last step on the invite page, the first code of the new authenticator: sets password and authenticator,
+    closes the invite and ends earlier sessions. The recovery codes, None for a wrong code. InviteError when the
+    invite was used, replaced or has expired meanwhile."""
     async with account_service.locked(username) as row:
         if not row.invite_hash or row.invite_expires <= time.time() or not row.invite_password:
             raise InviteError("This invite has expired or was already used.")
-        step = totp.match(totp_key(username, nonce), code.strip().replace(" ", ""), 0)
-        if step is None:
+        if (step := totp.match(totp_key(username, nonce), code, 0)) is None:
             return None
         codes, hashes = _new_recovery_codes(username)
         row.password_hash, row.invite_password = row.invite_password, None
@@ -453,48 +412,52 @@ async def finish_invite(username: str, nonce: str, code: str) -> Optional[list[s
     return codes
 
 
-# ---- brute-force limits ----------------------------------------------------------------------------------
+_turns: weakref.WeakValueDictionary[tuple[str, str], asyncio.Lock] = weakref.WeakValueDictionary()
 
-# Failed logins per client address: (count, window start). Enough to slow down guessing without a database.
+
+def in_turn(scope: str, key: str) -> asyncio.Lock:
+    """Run the attempts of one client or user one at a time. A limit is checked before an await and counted
+    after it, so parallel requests would otherwise all pass the check. Unused locks drop out of the table."""
+    return _turns.setdefault((scope, key), asyncio.Lock())
+
+
+# Failed sign-ins per client address: (count, window start). Slows down guessing without a database.
 LOGIN_ATTEMPTS = int(os.getenv("GAMEFLEET_LOGIN_ATTEMPTS", "10"))
 LOGIN_WINDOW = 600  # seconds
 MAX_TRACKED = 10000
 _failures: dict[str, tuple[int, float]] = {}
 
 
-def _prune(table: dict, expired) -> None:
-    """Bound the memory a flood of addresses can take: drop expired entries, then the oldest."""
-    if len(table) <= MAX_TRACKED:
-        return
-    for key in [k for k, v in table.items() if expired(v)]:
-        del table[key]
-    while len(table) > MAX_TRACKED:
-        del table[next(iter(table))]
-
-
 def login_blocked(client: str) -> int:
     """Seconds the client has to wait before another attempt, 0 when it may try."""
+    now = time.time()
     count, since = _failures.get(client, (0, 0.0))
-    if time.time() - since > LOGIN_WINDOW:
+    if now - since > LOGIN_WINDOW:
         _failures.pop(client, None)
         return 0
-    return int(since + LOGIN_WINDOW - time.time()) + 1 if count >= LOGIN_ATTEMPTS else 0
+    return int(since + LOGIN_WINDOW - now) + 1 if count >= LOGIN_ATTEMPTS else 0
 
 
 def login_failed(client: str) -> None:
+    now = time.time()
     count, since = _failures.get(client, (0, 0.0))
-    if time.time() - since > LOGIN_WINDOW:
-        count, since = 0, time.time()
-    _failures[client] = (count + 1, since or time.time())
-    _prune(_failures, lambda v: time.time() - v[1] > LOGIN_WINDOW)
+    if now - since > LOGIN_WINDOW:
+        count, since = 0, now
+    _failures[client] = (count + 1, since)
+    if len(_failures) > MAX_TRACKED:
+        # Bound what a flood of addresses can take: drop expired entries, then the oldest.
+        for key in [k for k, (_, start) in _failures.items() if now - start > LOGIN_WINDOW]:
+            del _failures[key]
+        while len(_failures) > MAX_TRACKED:
+            del _failures[next(iter(_failures))]
 
 
 def login_succeeded(client: str) -> None:
     _failures.pop(client, None)
 
 
-# Wrong codes per user, after the password was right: (failures, locked until, lockouts so far). Each lockout
-# doubles the next one, so someone who has the password cannot keep guessing codes at a steady rate.
+# Wrong codes per user once the password was right: (failures, locked until, lockouts so far). Each lockout
+# doubles the next, so someone who has the password cannot keep guessing codes at a steady rate.
 FACTOR_ATTEMPTS = 5
 FACTOR_LOCK = 900  # seconds, for the first lockout
 FACTOR_LOCK_MAX = 86400
@@ -502,8 +465,9 @@ _factor_failures: dict[str, tuple[int, float, int]] = {}
 
 
 def factor_blocked(username: str) -> int:
+    now = time.time()
     _, until, _ = _factor_failures.get(username, (0, 0.0, 0))
-    return max(0, int(until - time.time()) + 1) if until > time.time() else 0
+    return int(until - now) + 1 if until > now else 0
 
 
 def factor_failed(username: str) -> None:
@@ -512,10 +476,9 @@ def factor_failed(username: str) -> None:
     log.warning("Wrong second factor for user %r (the password was right)", username)
     if failures >= FACTOR_ATTEMPTS:
         lockouts += 1
-        until = time.time() + min(FACTOR_LOCK * 2 ** (lockouts - 1), FACTOR_LOCK_MAX)
-        failures = 0
-        log.warning("Second factor of user %r locked for %d s after repeated wrong codes",
-                    username, int(until - time.time()))
+        lock = min(FACTOR_LOCK * 2 ** (lockouts - 1), FACTOR_LOCK_MAX)
+        until, failures = time.time() + lock, 0
+        log.warning("Second factor of user %r locked for %d s after repeated wrong codes", username, lock)
     _factor_failures[username] = (failures, until, lockouts)
 
 
@@ -523,9 +486,8 @@ def factor_succeeded(username: str) -> None:
     _factor_failures.pop(username, None)
 
 
-# The frontend forwards the browser's address in this header. It is believed only from the frontend
-# container (GAMEFLEET_FRONTEND_HOST, resolved through Docker's DNS); everyone else is limited by their own
-# address, so the header cannot be used to dodge the limit.
+# The frontend forwards the browser's address in this header. It is believed only from the frontend container
+# (GAMEFLEET_FRONTEND_HOST, resolved through Docker's DNS), so nobody else can use it to dodge the limit.
 CLIENT_HEADER = "x-gamefleet-client"
 FRONTEND_HOSTS = [h.strip() for h in os.getenv("GAMEFLEET_FRONTEND_HOST", "frontend").split(",") if h.strip()]
 _frontend: tuple[frozenset[str], float] = (frozenset(), 0.0)
@@ -549,8 +511,7 @@ async def _frontend_addresses() -> frozenset[str]:
 
 async def client_address(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
-    claimed = request.headers.get(CLIENT_HEADER)
-    if claimed and peer in await _frontend_addresses():
+    if (claimed := request.headers.get(CLIENT_HEADER)) and peer in await _frontend_addresses():
         try:
             return str(ipaddress.ip_address(claimed.strip()))
         except ValueError:
@@ -571,8 +532,8 @@ def limit_key(address: str) -> str:
     return str(ipaddress.ip_network(f"{ip}/64", strict=False))
 
 
-async def authenticate(username: str, password: str) -> Optional[User]:
-    """Check a password; the scrypt work runs in a thread so it does not block other requests."""
+async def authenticate(username: str, password: str) -> User | None:
+    """Check a password. Scrypt runs in a thread so it does not block other requests."""
     stored = _CHECK.get(username)
     if stored is None and username and "|" not in username and len(username) <= 100:
         stored = await account_service.password_hash(username)
@@ -580,10 +541,8 @@ async def authenticate(username: str, password: str) -> Optional[User]:
         # Burn comparable time so a missing user cannot be told apart from a wrong password.
         await asyncio.to_thread(verify_password, password, _DUMMY_HASH)
         return None
-    return User(name=username) if await asyncio.to_thread(verify_password, password, stored) else None
+    return User(username) if await asyncio.to_thread(verify_password, password, stored) else None
 
-
-# ---- FastAPI dependencies --------------------------------------------------------------------------------
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -592,52 +551,54 @@ def _unauthorized() -> HTTPException:
     return HTTPException(status_code=401, detail="Not authenticated", headers={"WWW-Authenticate": "Bearer"})
 
 
-async def optional_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> Optional[User]:
-    """The logged-in user, or None for a visitor. A token that is sent but rejected is a 401, never a silent
+async def optional_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]) -> User | None:
+    """The signed-in user, None for a visitor. A token that is sent but rejected is a 401, never a silent
     downgrade to public mode, so clients notice that their session ended."""
     if not AUTH_ENABLED or credentials is None:
         return None
-    user = await verify_token(credentials.credentials)
-    if user is None:
+    if (user := await verify_token(credentials.credentials)) is None:
         raise _unauthorized()
     return user
 
 
-async def is_admin(user: Optional[User] = Depends(optional_user)) -> bool:
-    """Whether the caller may see and change everything: any logged-in user, or everyone in a development
+OptionalUser = Annotated[User | None, Depends(optional_user)]
+
+
+async def is_admin(user: OptionalUser) -> bool:
+    """Whether the caller may see and change everything: any signed-in user, or everyone in a development
     setup without users."""
     return OPEN_ACCESS or user is not None
 
 
-async def current_user(user: Optional[User] = Depends(optional_user)) -> Optional[User]:
-    """Require a login. Returns None only for the open access of a development setup without users."""
+async def current_user(user: OptionalUser) -> User | None:
+    """Require a sign-in. None only for the open access of a development setup without users."""
     if user is None and not OPEN_ACCESS:
         raise _unauthorized()
     return user
 
 
-async def download_user(server_id: str, path: str = Query(...), dl: Optional[str] = Query(default=None),
-                        user: Optional[User] = Depends(optional_user)) -> Optional[User]:
+CurrentUser = Annotated[User | None, Depends(current_user)]
+
+
+async def download_user(server_id: str, path: str, user: OptionalUser, dl: str | None = None) -> User | None:
     """`current_user` for links the browser opens itself (file downloads), which cannot carry a header: a
     download token from `create_download_token` for this very server and path is accepted instead."""
     if user is None and dl is not None and AUTH_ENABLED:
         if not verify_download_token(dl, server_id, path):
             raise _unauthorized()
-        return User(name="download")
+        return User("download")
     return await current_user(user)
 
 
-# ---- command line ----------------------------------------------------------------------------------------
-
-USAGE = """usage:
-  python -m gamefleet_backend.auth invite <user>       one-time link (valid {hours} h) with which a new user chooses
+USAGE = f"""usage:
+  python -m gamefleet_backend.auth invite <user>       one-time link (valid {INVITE_HOURS} h) with which a new user chooses
                                                      a password and sets up an authenticator; for an invited
                                                      user it replaces both
   python -m gamefleet_backend.auth users               all users with their authenticator and invite state
   python -m gamefleet_backend.auth remove-user <user>  delete an invited user; their sessions end
   python -m gamefleet_backend.auth reset-2fa <user>    forget the user's authenticator and end their sessions;
                                                      the next login sets up a new one
-  python -m gamefleet_backend.auth hash [password]     scrypt hash for GAMEFLEET_USERS""".format(hours=INVITE_HOURS)
+  python -m gamefleet_backend.auth hash [password]     scrypt hash for GAMEFLEET_USERS"""
 
 
 def _when(seconds: int) -> str:
@@ -664,7 +625,7 @@ async def _cli_invite(username: str) -> int:
 
 async def _cli_users() -> int:
     rows = {row.username: row for row in await account_service.all_rows()}
-    names = list(USERS) + [n for n, r in rows.items() if n not in USERS and (r.password_hash or r.invite_hash)]
+    names = [*USERS, *(n for n, r in rows.items() if n not in USERS and (r.password_hash or r.invite_hash))]
     if not names:
         print("No users.")
         return 0
@@ -682,8 +643,8 @@ async def _cli_users() -> int:
                 state = f"{state}, {note}" if row.password_hash else note
         lines.append((name, source, "set up" if row.totp_nonce else "-", state))
     widths = [max(len(line[i]) for line in lines) for i in range(3)]
-    for line in lines:
-        print("  ".join(cell.ljust(width) for cell, width in zip(line, widths)) + "  " + line[3])
+    for *cells, state in lines:
+        print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True)) + "  " + state)
     return 0
 
 
@@ -710,19 +671,21 @@ async def _cli_reset_2fa(username: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    command, args = (argv[1], argv[2:]) if len(argv) > 1 else ("", [])
-    if command == "hash" and len(args) <= 1:
-        import getpass
-        print(hash_password(args[0] if args else getpass.getpass("Password: ")))
-        return 0
-    if command == "invite" and len(args) == 1:
-        return asyncio.run(_cli_invite(args[0]))
-    if command == "users" and not args:
-        return asyncio.run(_cli_users())
-    if command == "remove-user" and len(args) == 1:
-        return asyncio.run(_cli_remove(args[0]))
-    if command == "reset-2fa" and len(args) == 1:
-        return asyncio.run(_cli_reset_2fa(args[0]))
+    match argv[1:]:
+        case ["hash"]:
+            print(hash_password(getpass.getpass("Password: ")))
+            return 0
+        case ["hash", password]:
+            print(hash_password(password))
+            return 0
+        case ["invite", username]:
+            return asyncio.run(_cli_invite(username))
+        case ["users"]:
+            return asyncio.run(_cli_users())
+        case ["remove-user", username]:
+            return asyncio.run(_cli_remove(username))
+        case ["reset-2fa", username]:
+            return asyncio.run(_cli_reset_2fa(username))
     print(USAGE, file=sys.stderr)
     return 2
 

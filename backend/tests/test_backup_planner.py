@@ -107,6 +107,20 @@ def test_ark_copy_name_is_stripped_and_nested_for_asa(tmp_path):
     assert dests(plan_upload(world(G.ark_ase, ""), ark, "TheIsland_27.09.2026_00.30.00.ark")) == ["TheIsland.ark"]
 
 
+def test_damaged_archive_is_refused(tmp_path):
+    archive = tar_of(tmp_path, "w.tar.gz", {"world/level.dat": os.urandom(100_000)})
+    with open(archive, "r+b") as f:
+        f.truncate(os.path.getsize(archive) // 2)
+    with pytest.raises(BackupError, match="damaged"):
+        plan_upload(world(G.minecraft, "World"), archive, "w.tar.gz")
+
+
+def test_world_folder_is_the_last_part_of_a_nested_level_name(tmp_path):
+    archive = zip_of(tmp_path, "n.zip", {"world/level.dat": b"x"})
+    nested = world(G.minecraft, "worlds/survival")
+    assert dests(plan_upload(nested, archive, "n.zip")) == ["survival/level.dat"]
+
+
 def test_wrong_file_type_is_refused(tmp_path):
     with pytest.raises(BackupError, match="Expected"):
         plan_upload(world(G.factorio, ""), raw(tmp_path, "x.sav", b"nope"), "x.sav")

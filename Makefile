@@ -2,16 +2,16 @@
 # Run `make` or `make help` for the list of targets.
 
 DOCKER_REPO ?= lordlayer
-# Image tag defaults to the project version in backend/pyproject.toml (kept in sync with frontend/package.json).
+# Image tag: the version in backend/pyproject.toml (kept in sync with frontend/package.json).
 VERSION ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml)
 BACKEND_IMAGE  = $(DOCKER_REPO)/gamefleet_backend
 FRONTEND_IMAGE = $(DOCKER_REPO)/gamefleet_frontend
 COMPOSE = DOCKER_REPO=$(DOCKER_REPO) VERSION=$(VERSION) docker compose
-# Includes the development database (profile "db") for targets that stop or inspect everything.
+# Includes the development database (profile db).
 COMPOSE_ALL = $(COMPOSE) --profile db
 
 .DEFAULT_GOAL := help
-.PHONY: help install backend frontend db check test swagger hash reset-2fa up down restart logs ps shell build release clean
+.PHONY: help install backend frontend db check test swagger hash invite users remove-user reset-2fa up down restart logs ps shell build release clean
 
 ##@ Native development
 
@@ -29,7 +29,7 @@ db: ## Start the development PostgreSQL container (docker-compose.yml, profile d
 	$(COMPOSE) --profile db up -d postgres
 
 check: ## Type-check and lint the frontend, import-check the backend
-	cd frontend && pnpm check && pnpm exec eslint .
+	cd frontend && pnpm check && pnpm lint
 	cd backend && uv run python -c "import gamefleet_backend.main"
 
 test: ## Run the backend tests
@@ -54,7 +54,7 @@ remove-user: ## Delete an invited user and end their sessions (make remove-user 
 
 reset-2fa: ## Remove a user's authenticator and end their sessions (make reset-2fa U=name); the next sign-in sets up a new one
 	@test -n "$(U)" || { echo "usage: make reset-2fa U=<user>"; exit 2; }
-	$(COMPOSE) exec backend python -m gamefleet_backend.auth reset-2fa "$(U)"
+	@$(COMPOSE) exec backend python -m gamefleet_backend.auth reset-2fa "$(U)"
 
 ##@ Docker (docker-compose.yml, configured through .env)
 

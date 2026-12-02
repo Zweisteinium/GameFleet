@@ -1,6 +1,5 @@
-"""Factorio has no public query protocol, so live info is read through RCON (enable it with --rcon-port/--rcon-password)."""
+"""Factorio has no public query protocol. Live info is read through RCON (--rcon-port/--rcon-password)."""
 import re
-from typing import Optional
 
 from gamefleet_backend.models.server_info import FactorioServerInfo, ServerStatus
 from .common import info_from_exception
@@ -25,31 +24,25 @@ EVOLUTION_RE = re.compile(r"^(.+?) - Evolution factor: (\d+\.\d+)", re.MULTILINE
 
 
 def _after_colon(text: str) -> str:
-    """'Server name: Foo' -> 'Foo'; also strips a trailing period."""
+    """'Server name: Foo' -> 'Foo'. Also strips a trailing period."""
     _, _, value = text.strip().partition(":")
     return value.strip().rstrip(".")
 
 
-def _flag(text: str) -> Optional[bool]:
-    value = _after_colon(text).lower()
-    return True if value == "true" else False if value == "false" else None
+def _flag(text: str) -> bool | None:
+    return {"true": True, "false": False}.get(_after_colon(text).lower())
 
 
 def _players(text: str) -> list[str]:
     # "Online players (2):\n  Alice (online)\n  Bob (online)"
-    names = []
-    for line in text.splitlines()[1:]:
-        name = line.strip().removesuffix("(online)").strip()
-        if name:
-            names.append(name)
-    return names
+    return [name for line in text.splitlines()[1:] if (name := line.strip().removesuffix("(online)").strip())]
 
 
 async def get_factorio_server_info(
     address: str,
     port: int = 34197,
-    rcon_port: Optional[int] = None,
-    rcon_password: Optional[str] = None,
+    rcon_port: int | None = None,
+    rcon_password: str | None = None,
 ) -> FactorioServerInfo:
     if not rcon_password:
         return FactorioServerInfo(
@@ -65,8 +58,8 @@ async def get_factorio_server_info(
         return info_from_exception(FactorioServerInfo, exc)
 
     player_list = _players(players)
-    max_players_value = int(max_players.strip() or 0) if max_players.strip().isdigit() else 0
-    tag_list = [t.strip() for t in _after_colon(tags).split(",") if t.strip()]
+    max_players = max_players.strip()
+    tag_list = [tag for t in _after_colon(tags).split(",") if (tag := t.strip())]
 
     return FactorioServerInfo(
         status=ServerStatus.ONLINE,
@@ -74,7 +67,7 @@ async def get_factorio_server_info(
         server_name=_after_colon(name) or None,
         description=_after_colon(description) or None,
         players_online=len(player_list),
-        players_max=max_players_value or None,  # 0 means unlimited
+        players_max=(int(max_players) or None) if max_players.isdigit() else None,  # 0 means unlimited
         player_list=player_list or None,
         tags=tag_list or None,
         public=_flag(public),

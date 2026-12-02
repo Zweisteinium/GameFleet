@@ -1,15 +1,14 @@
 """ARK: Survival Ascended.
 
-ASA does not answer A2S queries; servers register with Epic Online Services (EOS). Public servers
-(official and Nitrado/unofficial) are listed on ARK's CDN, which gives us the EOS session id that can
-be read directly from the EOS matchmaking API. Servers that are not listed there can still be checked
-through RCON (ListPlayers) if credentials are configured.
+ASA answers no A2S queries. Servers register with Epic Online Services (EOS). Public servers (official and
+unofficial) are listed on ARK's CDN with their EOS session id, which the EOS matchmaking API resolves. Servers not
+listed there can still be checked through RCON (ListPlayers) when a password is configured.
 """
 import asyncio
 import base64
 import socket
 import time
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 
@@ -63,8 +62,8 @@ async def _get_server_list(session: aiohttp.ClientSession, url: str) -> list[dic
         return servers
 
 
-async def _find_session_id(session: aiohttp.ClientSession, address: str, port: int) -> Optional[str]:
-    ip = await asyncio.get_running_loop().run_in_executor(None, socket.gethostbyname, address)
+async def _find_session_id(session: aiohttp.ClientSession, address: str, port: int) -> str | None:
+    ip = await asyncio.to_thread(socket.gethostbyname, address)
     for url in CDN_SERVER_LISTS:
         for server in await _get_server_list(session, url):
             if server.get("IP") == ip and server.get("Port") == port:
@@ -97,7 +96,7 @@ def _info_from_eos(data: dict[str, Any]) -> ArkServerInfo:
         players_online=data.get("totalPlayers"),
         players_max=settings.get("maxPublicPlayers"),
         player_list=[p["name"] for p in data.get("publicPlayers", []) if p.get("name")] or None,
-        # ASA mods are CurseForge projects; the project URL redirects to the mod page.
+        # ASA mods are CurseForge projects. The project URL redirects to the mod page.
         mods=[{"id": mod_id, "url": f"https://www.curseforge.com/projects/{mod_id}"} for mod_id in mod_ids] or None,
         game_mode=None if pve is None else ("PvE" if pve else "PvP"),
         day_time=attributes.get("DAYTIME_s"),
@@ -111,36 +110,31 @@ def _info_from_eos(data: dict[str, Any]) -> ArkServerInfo:
 async def _info_from_rcon(address: str, rcon_port: int, rcon_password: str) -> ArkServerInfo:
     (players_output,) = await rcon_execute(address, rcon_port, rcon_password, ["ListPlayers"])
     # Format: "0. PlayerName, 0002xxxxxxxxxxxx" per line, or "No Players Connected".
-    players = []
-    for line in players_output.splitlines():
-        line = line.strip()
-        if line and line[0].isdigit() and ". " in line:
-            players.append(line.split(". ", 1)[1].rsplit(",", 1)[0].strip())
+    lines = (line.strip() for line in players_output.splitlines())
+    players = [line.split(". ", 1)[1].rsplit(",", 1)[0].strip() for line in lines if line[:1].isdigit() and ". " in line]
     return ArkServerInfo(status=ServerStatus.ONLINE, players_online=len(players), player_list=players or None)
 
 
 async def get_ark_asa_server_info(
     address: str,
     port: int = 7777,
-    rcon_port: Optional[int] = None,
-    rcon_password: Optional[str] = None,
+    rcon_port: int | None = None,
+    rcon_password: str | None = None,
 ) -> ArkServerInfo:
     try:
         async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
-            session_id = await _find_session_id(session, address, port)
-            if session_id:
+            if session_id := await _find_session_id(session, address, port):
                 return _info_from_eos(await _get_session(session, session_id))
     except Exception as exc:
         if not rcon_password:
             return ArkServerInfo(status=ServerStatus.UNKNOWN, error_message=f"EOS lookup failed: {exc}")
 
-    if rcon_password:
-        try:
-            return await _info_from_rcon(address, rcon_port or 27020, rcon_password)
-        except Exception as exc:
-            return info_from_exception(ArkServerInfo, exc)
-
-    return ArkServerInfo(
-        status=ServerStatus.UNKNOWN,
-        error_message="Server not found in ARK's public server lists. Configure RCON to monitor private servers.",
-    )
+    if not rcon_password:
+        return ArkServerInfo(
+            status=ServerStatus.UNKNOWN,
+            error_message="Server not found in ARK's public server lists. Configure RCON to monitor private servers.",
+        )
+    try:
+        return await _info_from_rcon(address, rcon_port or 27020, rcon_password)
+    except Exception as exc:
+        return info_from_exception(ArkServerInfo, exc)

@@ -16,15 +16,15 @@
 </script>
 
 {#if online != null}
-	<div class="flex items-center gap-2 {compact ? '' : 'w-full'}">
-		<span class="text-ink text-sm font-semibold tabular-nums">
-			{online}<span class="text-ink-3 font-normal">{max ? ` / ${max}` : ' online'}</span>
+	<div class={['flex items-center gap-2', !compact && 'w-full']}>
+		<span class="text-sm font-semibold text-ink tabular-nums">
+			{online}<span class="font-normal text-ink-3">{max ? ` / ${max}` : ' online'}</span>
 		</span>
 		{#if max}
-			<div class="track flex-1 {compact ? 'w-16 flex-none' : ''}">
+			<div class={['track flex-1', compact && 'w-16 flex-none']}>
 				<div
 					class="h-full rounded-full transition-all duration-500 {tone}"
-					style="width: {Math.max(2, ratio * 100)}%"
+					style:width="{Math.max(2, ratio * 100)}%"
 				></div>
 			</div>
 		{/if}

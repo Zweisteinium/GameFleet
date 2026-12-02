@@ -1,4 +1,4 @@
-# Factorio headless server on factoriotools/factorio (https://github.com/factoriotools/factorio-docker).
+# Image docs: https://github.com/factoriotools/factorio-docker
 id: factorio
 game: factorio
 label: Factorio

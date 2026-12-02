@@ -1,4 +1,4 @@
-# Valheim dedicated server on lloesche/valheim-server (https://github.com/lloesche/valheim-server-docker).
+# Image docs: https://github.com/lloesche/valheim-server-docker
 id: valheim
 game: valheim
 label: Valheim

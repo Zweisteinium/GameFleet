@@ -8,7 +8,7 @@
 <div class="grid gap-x-6 gap-y-4 sm:grid-cols-2" aria-hidden="true">
 	{#each { length: fields }, i}
 		<div class="space-y-2">
-			<Skeleton class="block h-3 {i % 3 === 0 ? 'w-28' : i % 3 === 1 ? 'w-20' : 'w-32'}" />
+			<Skeleton class="block h-3 {['w-28', 'w-20', 'w-32'][i % 3]}" />
 			<Skeleton class="block h-9 w-full" />
 		</div>
 	{/each}

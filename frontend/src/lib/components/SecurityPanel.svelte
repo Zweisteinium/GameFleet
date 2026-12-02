@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { apiError } from '#lib/errors.ts';
-	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { api } from '#lib/api/ApiService.ts';
 	import type { SecurityInfo } from '#lib/api/Api.ts';
@@ -56,15 +56,14 @@
 		if (!go) return;
 		try {
 			await logoutEverywhere();
-			goto(resolve('/login'), { replace: true });
+			// A full reload drops everything the admin view had loaded, as signing out does.
+			window.location.replace(resolve('/login'));
 		} catch (err) {
 			error = apiError(err, 'Could not end the sessions.');
 		}
 	}
 
-	$effect(() => {
-		load();
-	});
+	onMount(load);
 </script>
 
 <section class="card space-y-4 p-6">

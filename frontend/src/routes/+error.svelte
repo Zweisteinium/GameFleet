@@ -9,11 +9,11 @@
 </svelte:head>
 
 <div class="card mx-auto mt-16 max-w-md px-8 py-14 text-center">
-	<Icon name="alert" size={24} class="text-ink-3 mx-auto mb-4" />
+	<Icon name="alert" size={24} class="mx-auto mb-4 text-ink-3" />
 	<h1 class="text-lg font-semibold">
 		{page.status === 404 ? 'Page not found' : `Error ${page.status}`}
 	</h1>
-	<p class="text-ink-2 mt-2 mb-6 text-sm">
+	<p class="mt-2 mb-6 text-sm text-ink-2">
 		{page.status === 404 ? 'There is nothing at this address.' : page.error?.message}
 	</p>
 	<a href={resolve('/main')} class="btn-primary">Back to servers</a>

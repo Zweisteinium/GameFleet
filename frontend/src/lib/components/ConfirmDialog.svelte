@@ -21,7 +21,7 @@
 		onclick={(e) => e.target === e.currentTarget && answerConfirm(false)}
 	>
 		<div
-			class="card rise shadow-pop w-full max-w-md p-5"
+			class="card rise w-full max-w-md p-5 shadow-pop"
 			role="alertdialog"
 			aria-modal="true"
 			aria-labelledby="confirm-title"
@@ -29,13 +29,16 @@
 		>
 			<div class="flex items-start gap-3">
 				<span
-					class="pill {danger ? 'tone-bad' : 'tone-accent'} grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-control)] px-0"
+					class={[
+						'pill grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-control)] px-0',
+						danger ? 'tone-bad' : 'tone-accent'
+					]}
 				>
 					<Icon name={danger ? 'alert' : 'info'} size={18} />
 				</span>
 				<div class="min-w-0">
 					<h2 id="confirm-title" class="text-base font-semibold">{options.title}</h2>
-					<p id="confirm-message" class="text-ink-2 mt-1 text-sm">{options.message}</p>
+					<p id="confirm-message" class="mt-1 text-sm text-ink-2">{options.message}</p>
 					{#if options.note}<p class="hint mt-2">{options.note}</p>{/if}
 				</div>
 			</div>

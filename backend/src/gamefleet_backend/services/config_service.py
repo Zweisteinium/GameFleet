@@ -1,10 +1,9 @@
-"""Settings of a Docker-linked server: the important keys of its main settings file as a form, plus the
-known text files (whitelists, ban lists, engine configs) for a raw editor.
+"""Settings of a Docker-linked server: the main keys of its settings file as a form, and its known text files
+(whitelists, ban lists, engine configs) for a raw editor.
 
-Each game has a ConfigLayout naming its settings file and the files it may expose; the endpoints only accept
-paths from that list, never arbitrary ones. Files are read and written through Docker's archive endpoint, so
-it works while the server is stopped; a write lands next to the file as `<name>.gamefleet-tmp` and is moved
-into place by a short shell with the previous owner and mode, so the game's user keeps its file.
+Each game's ConfigLayout names the files it may expose. The endpoints accept only those paths. Files go through
+Docker's archive endpoint, so stopped servers work too. A write lands next to the file as `<name>.gamefleet-tmp`
+with the old owner and mode, then a short shell moves it into place, so the game's user keeps its file.
 """
 import asyncio
 import io
@@ -15,7 +14,7 @@ import re
 import tarfile
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 import docker.errors
 
@@ -33,17 +32,17 @@ MAX_FILE = 1 << 20  # bytes a raw file may have to be edited in the browser
 
 
 class ConfigError(Exception):
-    """A problem the user can act on; the message is shown as is."""
+    """A problem the user can act on. The message is shown as is."""
 
 
 @dataclass(frozen=True)
 class ConfigLayout:
-    settings_file: Optional[str] = None  # {data} and {world} as in backup_service
-    format: Optional[str] = None  # "properties" | "json" | "ini" (keys as "<section>/<key>")
+    settings_file: str | None = None  # {data} and {world} as in backup_service
+    format: str | None = None  # "properties" | "json" | "ini" (keys as "<section>/<key>")
     specs: tuple[SettingSpec, ...] = ()
     env_map: dict[str, str] = field(default_factory=dict)  # setting key -> container variable overriding it
     files: tuple[tuple[str, str], ...] = ()  # (path template, label)
-    # Keys fixed once the world exists; the world folder is `{data}/<world_dir>` with the named key's value.
+    # Keys fixed once the world exists: the folder `world_dir`, {name} being the value of `world_name_key`.
     world_keys: tuple[str, ...] = ()
     world_dir: str = "{data}/{name}"
     world_name_key: str = ""
@@ -188,8 +187,6 @@ LAYOUTS: dict[GameServerType, ConfigLayout] = {
 }
 
 
-# ---- file formats ------------------------------------------------------------------------------------------
-
 _UNICODE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
@@ -231,7 +228,7 @@ def read_properties(text: str) -> dict[str, str]:
 
 
 def write_properties(text: str, changes: dict[str, str]) -> str:
-    """Replace the lines of the changed keys in place; comments, order and unknown keys stay as they are."""
+    """Replace the lines of the changed keys in place. Comments, order and unknown keys stay as they are."""
     pending = dict(changes)
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -266,7 +263,7 @@ def read_ini(text: str) -> dict[str, str]:
 
 
 def write_ini(text: str, changes: dict[str, str]) -> str:
-    """Replace the changed keys in their sections; new keys go to the end of their section, new sections last."""
+    """Replace the changed keys in their sections. New keys go to the end of their section, new sections last."""
     lines = text.splitlines()
     pending = {k.rsplit("/", 1)[0]: {} for k in changes}
     for key, value in changes.items():
@@ -317,7 +314,7 @@ def _set_path(data: dict[str, Any], key: str, value: Any) -> None:
 
 
 def _coerce(spec: SettingSpec, value: SettingScalar) -> SettingScalar:
-    """Validate a submitted value against its spec; raises ConfigError."""
+    """Validate a submitted value against its spec. Raises ConfigError."""
     if spec.type == "bool":
         if isinstance(value, bool):
             return value
@@ -327,12 +324,12 @@ def _coerce(spec: SettingSpec, value: SettingScalar) -> SettingScalar:
     if spec.type == "int":
         try:
             return int(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise ConfigError(f"{spec.label} must be a whole number.")
     if spec.type == "float":
         try:
             return float(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise ConfigError(f"{spec.label} must be a number.")
     text = "" if value is None else str(value)
     if spec.type == "enum" and text not in spec.options:
@@ -342,7 +339,7 @@ def _coerce(spec: SettingSpec, value: SettingScalar) -> SettingScalar:
     return text
 
 
-def _from_text(spec: SettingSpec, raw: Optional[str]) -> SettingScalar:
+def _from_text(spec: SettingSpec, raw: str | None) -> SettingScalar:
     if raw is None:
         return None
     if spec.type == "bool":
@@ -369,13 +366,14 @@ def _from_json(spec: SettingSpec, raw: Any) -> SettingScalar:
         return bool(raw)
     try:
         return int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
-# ---- service -----------------------------------------------------------------------------------------------
-
-_STAT = 'stat -c "%u:%g %a" "$F" 2>/dev/null || stat -c "%u:%g %a" "$(dirname "$F")"'
+# Owner and mode of the file, of its folder for a new one. `mv` would replace a symlink and cut a shared file
+# (one whitelist for several servers) loose from its target, so a symlink is refused.
+_STAT = ('[ ! -L "$F" ] || { echo "it is a symbolic link; change it on the host."; exit 1; }; '
+         'stat -c "%u:%g %a" "$F" 2>/dev/null || stat -c "%u:%g %a" "$(dirname "$F")"')
 _MOVE = 'mv -f "$F.gamefleet-tmp" "$F"'
 # Type bits of the mode in Docker's stat (Go's fs.ModeType): directory, symlink, pipe, socket, device, ...
 _NOT_REGULAR = (1 << 31) | (1 << 27) | (1 << 26) | (1 << 25) | (1 << 24) | (1 << 21) | (1 << 19)
@@ -391,7 +389,7 @@ class Target:
         return template.format(**self.fill)
 
     @property
-    def settings_file(self) -> Optional[str]:
+    def settings_file(self) -> str | None:
         return self.path(self.layout.settings_file) if self.layout.settings_file else None
 
     @property
@@ -435,7 +433,7 @@ class ConfigService:
         except docker.errors.DockerException as exc:
             raise ConfigError(f"Could not list the config files: {getattr(exc, 'explanation', None) or exc}")
         return [ConfigFile(path=path, label=label, size=int(stat.get("size") or 0))
-                for (path, label), stat in zip(allowed.items(), stats)
+                for (path, label), stat in zip(allowed.items(), stats, strict=True)
                 if stat and not int(stat.get("mode") or 0) & _NOT_REGULAR]
 
     async def _settings(self, target: Target, text: str) -> list[SettingValue]:
@@ -450,7 +448,7 @@ class ConfigService:
             except ValueError:
                 raise ConfigError("The settings file is not valid JSON; fix it in the raw editor.")
             current = {spec.key: _from_json(spec, _get_path(data, spec.key)) for spec in layout.specs}
-        locked: Optional[str] = None
+        locked: str | None = None
         if layout.world_keys and layout.world_name_key:
             world = current.get(layout.world_name_key) or ("world" if layout.world_name_key == "level-name" else "")
             folder = layout.world_dir.format(**target.fill, name=world)
@@ -504,21 +502,24 @@ class ConfigService:
                     value = value == "true"
                 _set_path(data, key, value)
             new_text = json.dumps(data, indent=2) + "\n"
-        await self._write_text(name, target.settings_file, new_text)
+        await self.write_text(name, target.settings_file, new_text)
         info = await self._info(target)
         info.restart_needed = True
         return info
 
-    def check(self, server: GameServer, path: str, content: str) -> FileCheck:
+    def _file_target(self, server: GameServer, path: str) -> Target:
+        """The target, if `path` is one of the files it exposes: never an arbitrary path."""
         target = self.target(server)
         if path not in target.allowed:
             raise ConfigError("Not an editable file of this server.")
+        return target
+
+    def check(self, server: GameServer, path: str, content: str) -> FileCheck:
+        self._file_target(server, path)
         return FileCheck(problems=file_check.check(file_check.kind_of(path), content))
 
     async def read(self, server: GameServer, path: str) -> FileContent:
-        target = self.target(server)
-        if path not in target.allowed:
-            raise ConfigError("Not an editable file of this server.")
+        self._file_target(server, path)
         stat = await docker_service.stat_file(server.container_name, path)
         if stat is None:
             raise ConfigError("The file does not exist.")
@@ -531,17 +532,14 @@ class ConfigService:
         return FileContent(path=path, content=text, size=size)
 
     async def write(self, server: GameServer, path: str, content: str) -> FileWritten:
-        target = self.target(server)
-        if path not in target.allowed:
-            raise ConfigError("Not an editable file of this server.")
-        if len(content.encode()) > MAX_FILE:
+        target = self._file_target(server, path)
+        if (size := len(content.encode())) > MAX_FILE:
             raise ConfigError("The content is larger than 1 MiB.")
-        error = file_check.first_error(file_check.check(file_check.kind_of(path), content))
-        if error:
+        if error := file_check.first_error(file_check.check(file_check.kind_of(path), content)):
             raise ConfigError(f"Not saved. {error}")
         await self._check_stopped(target)
-        await self._write_text(server.container_name, path, content)
-        return FileWritten(path=path, size=len(content.encode()))
+        await self.write_text(server.container_name, path, content)
+        return FileWritten(path=path, size=size)
 
     async def _check_stopped(self, target: Target) -> None:
         if not target.layout.edit_when_stopped:
@@ -550,30 +548,25 @@ class ConfigService:
         if (attrs.get("State") or {}).get("Running"):
             raise ConfigError(target.layout.edit_when_stopped)
 
-    # ---- reading and writing through the archive endpoint ----
-
-    async def _read_text(self, name: str, path: str) -> Optional[str]:
+    async def _read_text(self, name: str, path: str) -> str | None:
         try:
-            data = await docker_service.read_file(name, path, limit=MAX_FILE + 1)
+            return await docker_service.read_file(name, path, limit=MAX_FILE + 1)
         except docker.errors.DockerException as exc:
             raise ConfigError(f"Could not read {path}: {getattr(exc, 'explanation', None) or exc}")
-        return data
 
-    async def _write_text(self, name: str, path: str, content: str) -> None:
+    async def write_text(self, name: str, path: str, content: str) -> None:
         """Land the file next to its target with the target's owner and mode, then move it into place."""
         try:
             async with docker_service.container_shell(name) as run:
                 owner, _, mode = (await run(_STAT, F=path)).strip().partition(" ")
                 uid, _, gid = owner.partition(":")
-                mode_bits = int(mode or "644", 8) if (mode or "").isdigit() else 0o644
-                # A new file takes the folder's mode: config files never need its execute bits.
-                mode_bits &= 0o666
-                buf = io.BytesIO()
                 payload = content.encode()
+                info = tarfile.TarInfo(posixpath.basename(path) + ".gamefleet-tmp")
+                info.size, info.mtime, info.uid, info.gid = len(payload), int(time.time()), int(uid or 0), int(gid or 0)
+                # A new file takes the folder's mode: config files never need its execute bits.
+                info.mode = int(mode, 8) & 0o666 if mode.isdigit() else 0o644
+                buf = io.BytesIO()
                 with tarfile.open(fileobj=buf, mode="w") as tar:
-                    info = tarfile.TarInfo(posixpath.basename(path) + ".gamefleet-tmp")
-                    info.size, info.mtime, info.mode = len(payload), int(time.time()), mode_bits
-                    info.uid, info.gid = int(uid or 0), int(gid or 0)
                     tar.addfile(info, io.BytesIO(payload))
                 await docker_service.put_archive(name, posixpath.dirname(path), buf.getvalue())
                 await run(_MOVE, F=path)

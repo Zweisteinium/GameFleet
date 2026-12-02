@@ -2,8 +2,8 @@
 import pytest
 
 from gamefleet_backend.services.config_service import (
-    ConfigError, SettingSpec, _coerce, _escape, _from_text, _get_path, _set_path, _unescape,
-    read_properties, write_properties,
+    ConfigError, SettingSpec, _coerce, _escape, _float_text, _from_text, _get_path, _set_path, _unescape, read_ini,
+    read_properties, write_ini, write_properties,
 )
 
 PROPERTIES = """#Minecraft server properties
@@ -73,7 +73,6 @@ def test_from_text_reads_missing_and_broken_values_as_unknown():
 
 
 def test_properties_round_trip_outside_the_bmp():
-    from gamefleet_backend.services.config_service import read_properties, write_properties
     text = write_properties("motd=x\n", {"motd": "Hi \U0001F600 ä"})
     assert "\\ud83d\\ude00" in text
     assert read_properties(text)["motd"] == "Hi \U0001F600 ä"
@@ -94,7 +93,6 @@ MaxPlayers=42
 
 
 def test_read_ini_keys_by_section():
-    from gamefleet_backend.services.config_service import read_ini
     values = read_ini(ARK_INI)
     assert values["SessionSettings/SessionName"] == "Hammer, Sichel, Raptor"
     assert values["/Script/Engine.GameSession/MaxPlayers"] == "42"
@@ -102,7 +100,6 @@ def test_read_ini_keys_by_section():
 
 
 def test_write_ini_in_place_appends_to_section_and_adds_sections():
-    from gamefleet_backend.services.config_service import read_ini, write_ini
     out = write_ini(ARK_INI, {
         "ServerSettings/XPMultiplier": "3.5", "ServerSettings/TamingSpeedMultiplier": "2.0",
         "/Script/Engine.GameSession/MaxPlayers": "10", "MessageOfTheDay/Message": "Hi",
@@ -119,7 +116,6 @@ def test_write_ini_in_place_appends_to_section_and_adds_sections():
 
 
 def test_float_settings():
-    from gamefleet_backend.services.config_service import _float_text
     spec = SettingSpec(key="x", label="X", type="float")
     assert _from_text(spec, "2.70") == 2.7
     assert _coerce(spec, "1.5") == 1.5

@@ -4,9 +4,8 @@ import type { InviteInfo, LoginResult } from '#lib/api/Api.ts';
 const TOKEN_KEY = 'gamefleet:token';
 
 /**
- * Login state. Without a token the dashboard runs in public mode: visitors see the servers flagged public
- * and none of the controls. The bearer token lives in localStorage; `authEnabled`, `admin` and `dev` mirror
- * what the backend reports (without configured users, only a development backend makes everyone an admin).
+ * Login state. Without a token the dashboard runs in public mode: only servers flagged public, no controls.
+ * The bearer token lives in localStorage. The other fields mirror what the backend reports.
  */
 export const session = $state<{
 	token: string | null;
@@ -16,7 +15,7 @@ export const session = $state<{
 	admin: boolean;
 	/** The backend runs with GAMEFLEET_DEV=true. */
 	dev: boolean;
-	/** Set once /api/auth/me has answered; the layout waits for it before rendering pages. */
+	/** Set once /api/auth/me has answered. The layout waits for it before rendering pages. */
 	checked: boolean;
 }>({
 	token: null,
@@ -30,11 +29,12 @@ export const session = $state<{
 /** Whether the viewer may see and change everything. */
 export const loggedIn = () => session.admin;
 
-function loadToken(): string | null {
+function storeToken(token: string | null) {
 	try {
-		return localStorage.getItem(TOKEN_KEY);
+		if (token) localStorage.setItem(TOKEN_KEY, token);
+		else localStorage.removeItem(TOKEN_KEY);
 	} catch {
-		return null;
+		// Storage can be unavailable (private mode). The token is only remembered as a convenience.
 	}
 }
 
@@ -42,16 +42,16 @@ export function clearSession() {
 	session.token = null;
 	session.username = null;
 	session.admin = false;
-	try {
-		localStorage.removeItem(TOKEN_KEY);
-	} catch {
-		// Storage can be unavailable (private mode); the token is only remembered as a convenience.
-	}
+	storeToken(null);
 }
 
 /** Validate the stored token (or learn that auth is off). Safe to call repeatedly. */
 export async function checkSession(): Promise<void> {
-	session.token = loadToken();
+	try {
+		session.token = localStorage.getItem(TOKEN_KEY);
+	} catch {
+		session.token = null;
+	}
 	try {
 		const info = (await api.me.getSession()).data;
 		session.authEnabled = info.auth_enabled;
@@ -59,16 +59,16 @@ export async function checkSession(): Promise<void> {
 		session.admin = info.admin;
 		session.dev = info.dev;
 	} catch {
-		// 401: the token was rejected and already cleared by ApiService. Anything else (backend down)
-		// keeps the token so a reload after the backend returns does not log the user out.
+		// A 401 already cleared the token (ApiService). Other failures (backend down) keep it, so a reload
+		// after the backend returns does not log the user out.
 	} finally {
 		session.checked = true;
 	}
 }
 
 /**
- * First step of signing in: the password. The answer is never a session yet but a challenge, either for a
- * code from the authenticator (`totp`) or, without one, for setting one up (`enroll`, with the QR data).
+ * First step of signing in: the password. The answer is a challenge, never a session: for a code from the
+ * authenticator (`totp`) or, without one, for setting one up (`enroll`, with the QR data).
  */
 export async function login(username: string, password: string): Promise<LoginResult> {
 	return (await api.login.login({ username, password })).data;
@@ -79,7 +79,7 @@ export async function secondFactor(challenge: string, code: string): Promise<Log
 	return (await api.login.loginSecondFactor({ challenge, code })).data;
 }
 
-/** Who an invite link (the token after '#') is for; fails with 410 for a used or expired one. */
+/** Who an invite link (the token after '#') is for. Fails with 410 for a used or expired one. */
 export async function getInvite(token: string): Promise<InviteInfo> {
 	return (await api.invite.getInvite({ token })).data;
 }
@@ -98,11 +98,7 @@ export function signIn(result: LoginResult) {
 	session.token = result.token;
 	session.username = result.username;
 	session.admin = true;
-	try {
-		localStorage.setItem(TOKEN_KEY, result.token);
-	} catch {
-		// See clearSession.
-	}
+	storeToken(result.token);
 }
 
 export function logout() {

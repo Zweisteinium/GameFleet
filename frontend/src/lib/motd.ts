@@ -1,8 +1,4 @@
-/**
- * Minecraft formatting codes (§ + one character) for the MOTD editor. A colour code or §r ends every style
- * before it; style codes add up until then.
- */
-
+// Minecraft formatting codes (§ + one character): a colour code or §r ends every style before it.
 export const CODE = /§[0-9a-fk-or]/gi;
 
 export interface Format {
@@ -45,10 +41,10 @@ const codes = (f: Format) => `§${f.colour ?? 'r'}` + f.styles.map((s) => `§${s
 export function tidy(text: string): string {
 	return text.replace(/(?:§[0-9a-fk-or])+/gi, (run) => {
 		const list = run.match(CODE)!.map((c) => c.toLowerCase());
-		let from = 0;
-		list.forEach((c, i) => {
-			if (isReset(c[1])) from = i;
-		});
+		const from = Math.max(
+			0,
+			list.findLastIndex((c) => isReset(c[1]))
+		);
 		return [...new Set(list.slice(from))].join('');
 	});
 }
@@ -56,7 +52,7 @@ export function tidy(text: string): string {
 /**
  * Apply a code. Without a selection it goes in at the cursor. With one, only the selected text changes:
  * the code goes before it, and after it the formatting that was in effect there before comes back. A style
- * that is already on for the selection is turned off; §r removes all formatting from it.
+ * that is already on for the selection is turned off. §r removes all formatting from it.
  */
 export function applyCode(text: string, start: number, end: number, code: string): Edit {
 	code = code.toLowerCase();
@@ -69,7 +65,7 @@ export function applyCode(text: string, start: number, end: number, code: string
 		prefix = '§r';
 		inner = inner.replace(CODE, '');
 	} else if (isReset(code)) {
-		prefix = `§${code}` + before.styles.map((s) => `§${s}`).join('');
+		prefix = codes({ colour: code, styles: before.styles });
 		inner = inner.replace(/§[0-9a-fr]/gi, '');
 	} else if (before.styles.includes(code)) {
 		prefix = codes({ ...before, styles: before.styles.filter((s) => s !== code) });
@@ -86,7 +82,7 @@ export function applyCode(text: string, start: number, end: number, code: string
 	while (from >= 2 && /^§[0-9a-fk-or]$/i.test(text.slice(from - 2, from))) from -= 2;
 	let to = end;
 	while (/^§[0-9a-fk-or]/i.test(text.slice(to, to + 2))) to += 2;
-	// Codes at the edges of the selection join those runs; the selection keeps just the text.
+	// Codes at the edges of the selection join those runs. The selection keeps just the text.
 	const lead = inner.match(/^(?:§[0-9a-fk-or])+/i)?.[0] ?? '';
 	const trail = inner.slice(lead.length).match(/(?:§[0-9a-fk-or])+$/i)?.[0] ?? '';
 	inner = inner.slice(lead.length, inner.length - trail.length);

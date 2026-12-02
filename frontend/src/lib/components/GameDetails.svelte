@@ -2,16 +2,12 @@
 	import type { LiveServerInfo } from '#lib/api/types.ts';
 	import Icon from './Icon.svelte';
 
-	interface Props {
-		info: LiveServerInfo;
-	}
-
-	let { info }: Props = $props();
+	let { info }: { info: LiveServerInfo } = $props();
 
 	type Row = { label: string; value: string | number | boolean | null | undefined };
 
-	// Headline values (day, game time, tier...) are shown as overview tiles and flags (PvE, secure chat...)
-	// as property chips; this grid carries the remaining per-game facts.
+	// Headline values (day, game time, tier) are overview tiles and flags (PvE, secure chat) property chips.
+	// this grid carries the remaining per-game facts.
 	const rows = $derived.by((): Row[] => {
 		switch (info.kind) {
 			case 'ark':
@@ -55,7 +51,7 @@
 	const rules = $derived(info.kind === 'steam' ? Object.entries(info.rules ?? {}) : []);
 </script>
 
-{#if visibleRows.length > 0 || rules.length > 0}
+{#if visibleRows.length || rules.length}
 	<section class="card p-5">
 		<h3 class="section-title mb-4">
 			<Icon name="puzzle" size={16} class="text-ink-3" />Game details
@@ -68,18 +64,18 @@
 				</div>
 			{/each}
 		</dl>
-		{#if rules.length > 0}
+		{#if rules.length}
 			<details class="group mt-4">
 				<summary
-					class="text-ink-2 hover:text-ink flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium"
+					class="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-ink-2 hover:text-ink"
 				>
 					<Icon name="chevron-down" size={14} class="transition-transform group-open:rotate-180" />
 					Raw server rules ({rules.length})
 				</summary>
 				<dl class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
 					{#each rules as [key, value] (key)}
-						<div class="border-line min-w-0 rounded-[var(--radius-control)] border px-2.5 py-1.5">
-							<dt class="text-ink-3 truncate font-mono text-[10px]">{key}</dt>
+						<div class="min-w-0 rounded-[var(--radius-control)] border border-line px-2.5 py-1.5">
+							<dt class="truncate font-mono text-[10px] text-ink-3">{key}</dt>
 							<dd class="truncate text-xs" title={value}>{value}</dd>
 						</div>
 					{/each}

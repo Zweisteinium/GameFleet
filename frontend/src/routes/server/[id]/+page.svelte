@@ -18,19 +18,16 @@
 	const ctx = serverPage();
 	const server = $derived(ctx.server);
 	const liveInfo = $derived(ctx.liveInfo);
+	const minecraft = $derived(isMinecraft(server.game));
 	const tiles = $derived(liveInfo ? overviewTiles(liveInfo, server.game) : []);
-	const caps = $derived(liveInfo ? capabilities(liveInfo) : null);
 	// A stopped container is not an error: the container panel above says so and offers Start.
-	const stopped = $derived(
-		ctx.isLocal && ctx.hostStats != null && ctx.hostStats.state !== 'running'
-	);
+	const stopped = $derived(ctx.isLocal && ctx.hostStats != null && !ctx.running);
 </script>
 
 <div class="space-y-5">
 	{#if !liveInfo}
-		<!-- Live data placeholders -->
 		<div class="grid grid-cols-2 gap-3 md:grid-cols-4">
-			{#each [0, 1, 2, 3] as i (i)}
+			{#each { length: 4 }, i (i)}
 				<div class="card flex items-center gap-3 p-4">
 					<Skeleton class="h-9 w-9 rounded-[7px]" />
 					<div class="flex-1 space-y-2">
@@ -63,7 +60,6 @@
 			</div>
 		{/if}
 
-		<!-- Overview: player count plus three headline tiles chosen per game -->
 		<div
 			class="card grid grid-cols-2 divide-y divide-line sm:divide-x sm:divide-y-0 md:grid-cols-4"
 		>
@@ -94,7 +90,6 @@
 		</div>
 
 		<div class="grid gap-5 lg:grid-cols-5">
-			<!-- Info -->
 			<section class="card p-5 lg:col-span-3">
 				<h3 class="section-title mb-4">
 					<Icon name="info" size={16} class="text-ink-3" />Server information
@@ -102,27 +97,25 @@
 				<dl class="space-y-4">
 					{#if liveInfo.description}
 						<div>
-							<dt class="label">{isMinecraft(server.game) ? 'MOTD' : 'Description'}</dt>
+							<dt class="label">{minecraft ? 'MOTD' : 'Description'}</dt>
 							<dd class="tile text-sm">
-								{#if isMinecraft(server.game)}
+								{#if minecraft}
 									<MinecraftMOTD motd={liveInfo.description} />
 								{:else}
 									{liveInfo.description}
 								{/if}
 							</dd>
 						</div>
-					{/if}
-					{#if !liveInfo.description}
+					{:else}
 						<p class="text-sm text-ink-3">
-							{caps?.description
-								? `This server does not publish ${isMinecraft(server.game) ? 'a MOTD' : 'a description'}.`
+							{capabilities(liveInfo).description
+								? `This server does not publish ${minecraft ? 'a MOTD' : 'a description'}.`
 								: 'This game does not publish a description.'}
 						</p>
 					{/if}
 				</dl>
 			</section>
 
-			<!-- Players -->
 			<section class="card p-5 lg:col-span-2">
 				<h3 class="section-title mb-4">
 					<Icon name="users" size={16} class="text-ink-3" />
@@ -131,7 +124,7 @@
 							({liveInfo.player_list.length})
 						</span>{/if}
 				</h3>
-				{#if liveInfo.player_list && liveInfo.player_list.length > 0}
+				{#if liveInfo.player_list?.length}
 					<ul class="max-h-80 space-y-1.5 overflow-y-auto pr-1">
 						{#each liveInfo.player_list as player, index (index)}
 							<li class="tile flex items-center gap-3">
@@ -152,7 +145,7 @@
 
 		<GameDetails info={liveInfo} />
 
-		{#if liveInfo.mods && liveInfo.mods.length > 0}
+		{#if liveInfo.mods?.length}
 			<a
 				href={resolve('/server/[id]/mods', { id: server.id })}
 				class="card flex items-center gap-3 p-4 transition-colors hover:border-line-2"

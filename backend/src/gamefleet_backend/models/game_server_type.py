@@ -1,9 +1,9 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
-from typing import Callable, Optional
+from enum import StrEnum
 
 
-class GameServerType(str, Enum):
+class GameServerType(StrEnum):
     minecraft = "minecraft"
     minecraft_bedrock = "minecraft_bedrock"
     factorio = "factorio"
@@ -36,7 +36,7 @@ class GameServerType(str, Enum):
     steam = "steam"
 
 
-class QueryProtocol(str, Enum):
+class QueryProtocol(StrEnum):
     minecraft_java = "minecraft_java"
     minecraft_bedrock = "minecraft_bedrock"
     a2s = "a2s"
@@ -45,25 +45,22 @@ class QueryProtocol(str, Enum):
     ark_eos = "ark_eos"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class GameSpec:
-    """Static knowledge about a game: how to display it and how to reach its query endpoint."""
+    """How a game is displayed and where its query endpoint is."""
     label: str
     protocol: QueryProtocol
     default_port: int
-    # How the query port derives from the game port when the user has not set one explicitly.
-    # None means "same as the game port".
-    query_port: Optional[int | Callable[[int], int]] = None
-    default_rcon_port: Optional[int] = None
+    # Query port when none is set: fixed, derived from the game port, or None for the game port itself.
+    query_port: int | Callable[[int], int] | None = None
+    default_rcon_port: int | None = None
 
-    def resolve_query_port(self, port: int, override: Optional[int]) -> int:
+    def resolve_query_port(self, port: int, override: int | None) -> int:
         if override:
             return override
-        if self.query_port is None:
-            return port
         if callable(self.query_port):
             return self.query_port(port)
-        return self.query_port
+        return self.query_port or port
 
 
 GAME_CATALOG: dict[GameServerType, GameSpec] = {

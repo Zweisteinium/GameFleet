@@ -5,12 +5,10 @@
 	interface Props {
 		title: string;
 		onClose: () => void;
-		/** Width of the dialog; "lg" for editors and multi-column forms. */
-		size?: 'md' | 'lg';
 		children: Snippet;
 	}
 
-	let { title, onClose, size = 'md', children }: Props = $props();
+	let { title, onClose, children }: Props = $props();
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
@@ -21,7 +19,7 @@
 	onclick={(e) => e.target === e.currentTarget && onClose()}
 >
 	<div
-		class="card rise shadow-pop my-auto w-full p-5 {size === 'lg' ? 'max-w-3xl' : 'max-w-lg'}"
+		class="card rise my-auto w-full max-w-lg p-5 shadow-pop"
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}

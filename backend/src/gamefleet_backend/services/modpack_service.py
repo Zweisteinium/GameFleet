@@ -3,16 +3,17 @@
 The source is the container's environment: the itzg/minecraft-server image installs packs from variables that
 name them (a Modrinth or CurseForge project, an FTB id, GTNH, or an archive whose file name carries the name).
 A name or slug is then looked up on Modrinth for the proper title, icon and link. Servers with hand-installed
-mods name no pack anywhere; those can be given a name in the server form.
+mods name no pack anywhere. Those can be given a name in the server form.
 """
 import asyncio
 import logging
 import re
 import time
+from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from importlib.metadata import version as package_version
 from pathlib import PurePosixPath
-from typing import Optional
 from urllib.parse import urlparse
 
 import aiohttp
@@ -23,28 +24,26 @@ MODRINTH_API = "https://api.modrinth.com/v2"
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=10)
 LOOKUP_MAX_AGE = 24 * 3600  # seconds a Modrinth answer (or "not found") is reused
 LOOKUP_RETRY_AFTER = 300  # seconds before a failed request is tried again
+USER_AGENT = f"GameFleet/{package_version('gamefleet-backend')} (github.com/H3xaChad/GameFleet)"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Modpack:
     name: str
     # modrinth / curseforge / ftb / official (the pack's own site) / file (named after an archive) / manual
     source: str
-    version: Optional[str] = None
-    url: Optional[str] = None
-    icon: Optional[str] = None
-    # Modrinth project slug or id when the environment names one.
-    modrinth_id: Optional[str] = None
+    version: str | None = None
+    url: str | None = None
+    icon: str | None = None
+    modrinth_id: str | None = None  # project slug or id, when the environment names one
 
-
-# ---- environment of itzg/minecraft-server -----------------------------------------------------------------
 
 ARCHIVE = re.compile(r"\.(zip|mrpack|tar\.gz|tgz)$", re.I)
 TRAILING_VERSION = re.compile(r"[-_ ]+v?(\d+(?:\.\d+)+[\w.+-]*)$", re.I)
 SERVER_WORDS = re.compile(r"[-_ ]*\b(server[-_ ]?(pack|files)?|serverpack|serverfiles)\b[-_ ]*", re.I)
 
 
-def from_filename(path: str) -> Optional[Modpack]:
+def from_filename(path: str) -> Modpack | None:
     """"Create-Into-the-Sky-v1.2[PATCHED].zip" -> Create Into the Sky, 1.2"""
     stem = ARCHIVE.sub("", PurePosixPath(urlparse(path).path or path).name)
     stem = re.sub(r"[\[(][^\])]*[\])]", "", stem)  # [PATCHED], (server)
@@ -61,9 +60,11 @@ def _title(slug: str) -> str:
     return " ".join(word.capitalize() for word in re.split(r"[-_]+", slug) if word)
 
 
-def from_env(env: dict[str, str]) -> Optional[Modpack]:
+def from_env(env: dict[str, str]) -> Modpack | None:
     """The pack the container was told to install, from the image's own variables."""
-    get = lambda key: (env.get(key) or "").strip()  # noqa: E731
+    def get(key: str) -> str:
+        return (env.get(key) or "").strip()
+
     platform = (get("MODPACK_PLATFORM") or get("MOD_PLATFORM") or get("TYPE")).upper()
 
     if platform == "GTNH":
@@ -72,7 +73,7 @@ def from_env(env: dict[str, str]) -> Optional[Modpack]:
                        version=version if version and not version.lower().startswith("latest") else None)
 
     if platform == "MODRINTH" and (pack := get("MODRINTH_MODPACK")):
-        if pack.startswith("/") or ARCHIVE.search(pack) and "modrinth.com" not in pack:
+        if pack.startswith("/") or (ARCHIVE.search(pack) and "modrinth.com" not in pack):
             return from_filename(pack)
         version = get("MODRINTH_VERSION") or None
         if "modrinth.com" in pack:  # https://modrinth.com/modpack/<slug>[/version/<version>]
@@ -103,8 +104,6 @@ def from_env(env: dict[str, str]) -> Optional[Modpack]:
     return None
 
 
-# ---- Modrinth ---------------------------------------------------------------------------------------------
-
 def _normal(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
@@ -112,38 +111,40 @@ def _normal(text: str) -> str:
 class ModrinthLookup:
     """Project by slug, or a modpack by exact title. Answers are cached, failures are retried later."""
 
-    def __init__(self):
-        self._cache: dict[str, tuple[float, Optional[dict]]] = {}
-        self._lock = asyncio.Lock()
+    def __init__(self) -> None:
+        self._cache: dict[str, tuple[float, dict | None]] = {}
+        # Per key: one slow lookup must not hold up the others (the create wizard searches while discovery runs).
+        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict | list]:
-        headers = {"User-Agent": f"GameFleet/{package_version('gamefleet-backend')} (github.com/H3xaChad/GameFleet)"}
-        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
-            async with session.get(MODRINTH_API + path, params=params, headers=headers) as response:
-                if response.status == 404:
-                    return None
-                response.raise_for_status()
-                return await response.json()
+    async def _get(self, path: str, params: dict | None = None) -> dict | None:
+        async with (
+            aiohttp.ClientSession(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as session,
+            session.get(MODRINTH_API + path, params=params) as response,
+        ):
+            if response.status == 404:
+                return None
+            response.raise_for_status()
+            return await response.json()
 
-    async def _cached(self, key: str, fetch) -> Optional[dict]:
-        async with self._lock:
+    async def _cached(self, key: str, fetch: Callable[[], Awaitable[dict | None]]) -> dict | None:
+        async with self._locks[key]:
             hit = self._cache.get(key)
             if hit and time.monotonic() < hit[0]:
                 return hit[1]
             try:
                 result = await fetch()
                 self._cache[key] = (time.monotonic() + LOOKUP_MAX_AGE, result)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
                 log.warning("Modrinth lookup %s failed: %s", key, exc)
                 result = hit[1] if hit else None
                 self._cache[key] = (time.monotonic() + LOOKUP_RETRY_AFTER, result)
             return result
 
-    async def project(self, slug_or_id: str) -> Optional[dict]:
+    async def project(self, slug_or_id: str) -> dict | None:
         return await self._cached(f"project:{slug_or_id}", lambda: self._get(f"/project/{slug_or_id}"))
 
-    async def modpack_named(self, name: str) -> Optional[dict]:
-        async def search() -> Optional[dict]:
+    async def modpack_named(self, name: str) -> dict | None:
+        async def search() -> dict | None:
             found = await self._get("/search", {"query": name, "limit": "5", "facets": '[["project_type:modpack"]]'})
             # Only an exact title counts: a near miss would link somebody else's pack.
             return next((hit for hit in (found or {}).get("hits", []) if _normal(hit.get("title", "")) == _normal(name)), None)
@@ -161,7 +162,7 @@ modrinth = ModrinthLookup()
 FIELDS = ("modpack_name", "modpack_version", "modpack_url", "modpack_icon", "modpack_source")
 
 
-def as_fields(pack: Optional[Modpack]) -> dict[str, Optional[str]]:
+def as_fields(pack: Modpack | None) -> dict[str, str | None]:
     """The GameServer columns for a pack (all None for no pack)."""
     if pack is None:
         return dict.fromkeys(FIELDS)
@@ -169,7 +170,7 @@ def as_fields(pack: Optional[Modpack]) -> dict[str, Optional[str]]:
             "modpack_url": pack.url, "modpack_icon": pack.icon, "modpack_source": pack.source}
 
 
-async def manual_fields(name: Optional[str], url: Optional[str]) -> dict[str, Optional[str]]:
+async def manual_fields(name: str | None, url: str | None) -> dict[str, str | None]:
     """Columns for what the user typed: a name (linked through Modrinth when no URL is given), or nothing,
     which hands the server back to detection."""
     name, url = (name or "").strip(), (url or "").strip()

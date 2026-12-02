@@ -1,3 +1,4 @@
+from gamefleet_backend.services.player_service import list_warnings, offline_uuid
 from gamefleet_backend.services.settings_service import mount_problem
 
 SOCKET = {"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock", "RW": True}
@@ -31,13 +32,11 @@ def test_read_only_mount():
 
 
 def test_offline_uuid_matches_java():
-    from gamefleet_backend.services.player_service import offline_uuid
     # UUID.nameUUIDFromBytes("OfflinePlayer:Notch".getBytes(UTF_8)) in Java
     assert offline_uuid("Notch") == "b50ad385-829d-3141-a216-7e7d7539ba7f"
 
 
 def test_player_list_warnings():
-    from gamefleet_backend.services.player_service import list_warnings
     assert list_warnings({}) == []
     assert list_warnings({"WHITELIST": "a,b", "EXISTING_WHITELIST_FILE": "SKIP"}) == []
     [merge] = list_warnings({"WHITELIST": "a,b"})

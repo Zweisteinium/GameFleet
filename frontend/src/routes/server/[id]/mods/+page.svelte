@@ -6,15 +6,18 @@
 	const mods = $derived(ctx.liveInfo?.mods ?? []);
 	let query = $state('');
 
+	const sorted = $derived(
+		mods.toSorted((a, b) =>
+			(a.name || a.id || '').localeCompare(b.name || b.id || '', undefined, { sensitivity: 'base' })
+		)
+	);
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
-		const sorted = [...mods].sort((a, b) =>
-			(a.name || a.id || '').localeCompare(b.name || b.id || '', undefined, { sensitivity: 'base' })
-		);
-		if (!q) return sorted;
-		return sorted.filter((m) =>
-			`${m.name ?? ''} ${m.id ?? ''} ${m.version ?? ''}`.toLowerCase().includes(q)
-		);
+		return q
+			? sorted.filter((m) =>
+					`${m.name ?? ''} ${m.id ?? ''} ${m.version ?? ''}`.toLowerCase().includes(q)
+				)
+			: sorted;
 	});
 </script>
 

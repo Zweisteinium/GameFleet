@@ -1,8 +1,11 @@
 import pytest
 import yaml
 
+from gamefleet_backend.db.models.game_server import GameServer
+from gamefleet_backend.models.config_info import SettingSpec
 from gamefleet_backend.services.compose_service import (
-    ComposeError, INTERPOLATION, check_patch, patch, raw_environment, service_environment, _load,
+    INTERPOLATION, ComposeError, _load, check_patch, dotenv_locate, dotenv_patch, patch, raw_environment, same_value,
+    service_environment, specs_for,
 )
 
 GTNH = '''services:
@@ -112,8 +115,6 @@ def test_check_patch_catches_collateral_changes():
 
 def test_specs_for_a_server_loaded_from_the_database():
     # The database hands the game over as a plain string, not the enum.
-    from gamefleet_backend.db.models.game_server import GameServer
-    from gamefleet_backend.services.compose_service import specs_for
     server = GameServer(name="x", game="minecraft", address="x", port=1)
     envs = [o.env for o in specs_for(server, "itzg/minecraft-server:java25")]
     assert envs[0] == "MOTD" and "MEMORY" in envs and "TYPE" not in envs
@@ -133,7 +134,6 @@ OPEN="no end
 
 
 def test_dotenv_locate_and_patch():
-    from gamefleet_backend.services.compose_service import dotenv_locate, dotenv_patch
     places = dotenv_locate(DOTENV)
     assert places["TWICE"] is None and places["OPEN"] is None
     out = dotenv_patch(DOTENV, {"SESSION_NAME": "Neu & alt", "SERVER_MAP": "Ragnarok", "QUOTED": "plain"})
@@ -150,8 +150,6 @@ def test_dotenv_locate_and_patch():
 
 
 def test_specs_for_the_ark_image():
-    from gamefleet_backend.db.models.game_server import GameServer
-    from gamefleet_backend.services.compose_service import specs_for
     offered = specs_for(GameServer(name="a", game="ark_ase", address="x", port=1), "hermsi/ark-server:latest")
     envs = [o.env for o in offered]
     assert envs[:2] == ["SESSION_NAME", "MAX_PLAYERS"]  # mirrored from GameUserSettings.ini
@@ -160,9 +158,6 @@ def test_specs_for_the_ark_image():
 
 
 def test_same_value_ignores_how_old_versions_write_values():
-    from gamefleet_backend.models.config_info import SettingSpec
-    from gamefleet_backend.services.compose_service import same_value
-
     difficulty = SettingSpec(key="difficulty", label="Difficulty", type="enum",
                              options=["peaceful", "easy", "normal", "hard"])
     assert same_value(difficulty, "hard", "3")

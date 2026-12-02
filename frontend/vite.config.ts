@@ -12,13 +12,10 @@ export default defineConfig({
 		tailwindcss(),
 		sveltekit({
 			preprocess: vitePreprocess(),
-			// Node server that serves the client-only app (ssr is off in the root layout) and forwards
-			// backend requests to BACKEND_URL (src/hooks.server.ts), so the browser only talks to one origin.
+			// Serves the client-only app and proxies the backend, so the browser talks to one origin.
 			adapter: adapter({ out: 'build' }),
-
-			// Content-Security-Policy, sent with every page. SvelteKit adds hashes for its own inline bootstrap
-			// script, so injected scripts do not run: a cross-site scripting bug cannot read the session token.
-			// Styles stay 'unsafe-inline' for style attributes (MOTD colours, bars); they cannot run code.
+			// Hashes admit only SvelteKit's own inline bootstrap, so injected scripts cannot read the token.
+			// Inline styles stay allowed for style attributes (MOTD colours, bars); they run no code.
 			csp: {
 				mode: 'hash',
 				directives: {
@@ -26,7 +23,7 @@ export default defineConfig({
 					'script-src': ['self'],
 					'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
 					'font-src': ['self', 'https://fonts.gstatic.com'],
-					// Modpack icons and game art come from other hosts (Modrinth, Steam); server favicons are data: URLs.
+					// Modpack icons and game art come from Modrinth and Steam; server favicons are data: URLs.
 					'img-src': ['self', 'data:', 'https:'],
 					'connect-src': ['self'],
 					'object-src': ['none'],

@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -20,14 +20,20 @@ class ModrinthPack(BaseModel):
     slug: str
     title: str
     description: str = ""
-    icon_url: Optional[str] = None
+    icon_url: str | None = None
     downloads: int = 0
     versions: list[str] = []  # Minecraft versions
 
 
-async def _settings(session: AsyncSession) -> HostSettingsBase:
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+async def _settings(session: SessionDep) -> HostSettingsBase:
     # A detached copy: a job outlives the request's session.
     return HostSettingsBase.model_validate((await load_settings(session)).model_dump())
+
+
+SettingsDep = Annotated[HostSettingsBase, Depends(_settings)]
 
 
 @router.get("/templates", response_model=list[Template], operation_id="getTemplates")
@@ -37,23 +43,22 @@ def get_templates():
 
 
 @router.post("/preview", response_model=CreatePreview, operation_id="previewCreate")
-async def preview(body: CreateRequest, session: AsyncSession = Depends(get_session)):
+async def preview(body: CreateRequest, session: SessionDep, settings: SettingsDep):
     """The files a request would write and anything that stops it, without changing anything."""
     try:
-        result, _, _ = await create_service.preview(body, await _settings(session), GameServerService(session))
+        result, _, _ = await create_service.preview(body, settings, GameServerService(session))
     except TemplateError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return result
 
 
 @router.post("", response_model=CreateJob, operation_id="createServer")
-async def create(body: CreateRequest, session: AsyncSession = Depends(get_session)):
-    """Create the server in the background; follow it with /jobs/{id}."""
-    settings = await _settings(session)
+async def create(body: CreateRequest, session: SessionDep, settings: SettingsDep):
+    """Create the server in the background. Follow it with /jobs/{id}."""
     try:
         result, rendered, template = await create_service.preview(body, settings, GameServerService(session))
     except TemplateError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result.problems or rendered is None:
         raise HTTPException(status_code=409, detail=" ".join(result.problems))
     return create_service.start(body, template, rendered, settings)

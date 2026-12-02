@@ -20,9 +20,10 @@
 	const LISTED_PROBLEMS = 5;
 
 	interface Entry {
-		id: string; // the container path, or COMPOSE
+		/** The container path, or COMPOSE. */
+		id: string;
 		label: string;
-		path: string; // shown
+		path: string;
 		size: number | null;
 		language: Language;
 	}
@@ -33,7 +34,8 @@
 	let entries = $state<Entry[] | null>(null);
 	let loadError = $state<string | null>(null);
 	let open = $state<{ entry: Entry; content: string; original: string } | null>(null);
-	let loading = $state(false);
+	/** Id of the file being read. */
+	let reading = $state<string | null>(null);
 	let saving = $state(false);
 	let recreating = $state(false);
 	let error = $state<string | null>(null);
@@ -43,6 +45,7 @@
 	let editor = $state<CodeEditor>();
 
 	const selected = $derived(page.url.searchParams.get('file'));
+	const loading = $derived(reading != null);
 	const dirty = $derived(open != null && open.content !== open.original);
 	const errors = $derived(problems.filter((p) => (p.severity ?? 'error') === 'error'));
 	const warnings = $derived(problems.length - errors.length);
@@ -81,11 +84,14 @@
 
 	async function show(id: string | null) {
 		const entry = entries?.find((e) => e.id === id) ?? null;
-		// A refreshed list re-runs this; the file that is open (maybe edited) stays as it is.
+		// A refreshed list re-runs this: the open (maybe edited) file stays, one being read is not read twice.
 		if (entry && open?.entry.id === entry.id) {
 			open.entry = entry;
+			reading = null;
 			return;
 		}
+		if (entry && reading === entry.id) return;
+		reading = entry?.id ?? null;
 		error = null;
 		saved = null;
 		problems = [];
@@ -93,25 +99,23 @@
 			open = null;
 			return;
 		}
-		loading = true;
 		try {
 			const content =
 				entry.id === COMPOSE
 					? (await api.serverId.getComposeFile(server.id)).data.content
 					: (await api.serverId.getConfigFile(server.id, { path: entry.id })).data.content;
+			if (reading !== entry.id) return;
 			open = { entry, content, original: content };
 			caret = { line: 1, column: 1 };
 		} catch (err) {
+			if (reading !== entry.id) return;
 			open = null;
 			error = apiError(err, `Could not read ${entry.label}.`);
-		} finally {
-			loading = false;
 		}
+		reading = null;
 	}
 
-	// ---- live check: the backend parses the text as the save will, and names line and column ----
-
-	let checkTimer: ReturnType<typeof setTimeout> | undefined;
+	// The backend parses the text as the save would and names line and column.
 	let checkRun = 0;
 
 	async function runCheck(entry: Entry, content: string) {
@@ -123,17 +127,15 @@
 					: (await api.serverId.checkConfigFile(server.id, { path: entry.id, content })).data;
 			if (run === checkRun && open?.entry.id === entry.id) problems = result.problems ?? [];
 		} catch {
-			// Only a hint: a failed check leaves the marks as they were, the save still checks.
+			// Only a hint: the marks stay as they were and the save checks again.
 		}
 	}
 
 	$effect(() => {
-		const current = open;
-		if (!current || current.entry.language === 'text') return;
-		const { entry, content } = current;
-		clearTimeout(checkTimer);
-		checkTimer = setTimeout(() => runCheck(entry, content), CHECK_DELAY_MS);
-		return () => clearTimeout(checkTimer);
+		if (!open || open.entry.language === 'text') return;
+		const { entry, content } = open;
+		const timer = setTimeout(() => runCheck(entry, content), CHECK_DELAY_MS);
+		return () => clearTimeout(timer);
 	});
 
 	function pick(entry: Entry) {
@@ -144,28 +146,25 @@
 
 	async function save() {
 		if (!open || !dirty || saving || errors.length) return;
+		// Typing goes on during the save (Ctrl+S): only what was sent counts as saved.
+		const { entry, content } = open;
 		saving = true;
 		error = null;
 		saved = null;
 		try {
-			if (open.entry.id === COMPOSE) {
-				const result = (await api.serverId.updateComposeFile(server.id, { content: open.content }))
-					.data;
-				open = { ...open, content: result.content, original: result.content };
+			if (entry.id === COMPOSE) {
+				const result = (await api.serverId.updateComposeFile(server.id, { content })).data;
+				if (open?.entry.id !== entry.id) return;
+				if (open.content === content) open.content = result.content;
+				open.original = result.content;
 				saved =
 					'Saved. The old file is kept as .gamefleet-bak; the change applies when the container is recreated.';
 			} else {
-				const result = (
-					await api.serverId.updateConfigFile(server.id, {
-						path: open.entry.id,
-						content: open.content
-					})
-				).data;
-				open = {
-					...open,
-					entry: { ...open.entry, size: result.size },
-					original: open.content
-				};
+				const result = (await api.serverId.updateConfigFile(server.id, { path: entry.id, content }))
+					.data;
+				if (open?.entry.id !== entry.id) return;
+				open.entry.size = result.size;
+				open.original = content;
 				saved = 'Saved. The server reads it on its next start.';
 			}
 		} catch (err) {
@@ -177,14 +176,14 @@
 
 	function discard() {
 		if (!open) return;
-		open = { ...open, content: open.original };
+		open.content = open.original;
 		error = null;
 	}
 
 	/** Jump to the next problem after the caret, wrapping around. */
 	function nextProblem() {
 		if (!problems.length) return;
-		const sorted = [...problems].sort(
+		const sorted = problems.toSorted(
 			(a, b) => a.line - b.line || (a.column ?? 1) - (b.column ?? 1)
 		);
 		const next = sorted.find((p) => p.line > caret.line) ?? sorted[0];
@@ -232,7 +231,7 @@
 			tone: 'danger'
 		});
 		if (discardChanges && navigation.to) {
-			open = open && { ...open, content: open.original };
+			if (open) open.content = open.original;
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- a URL SvelteKit already resolved
 			goto(navigation.to.url);
 		}
@@ -242,7 +241,7 @@
 	$effect(() => {
 		if (serverId) untrack(() => loadList());
 	});
-	// Only a new list or another chosen file opens a file; typing in the open one must not.
+	// Only a new list or another chosen file opens a file. Typing in the open one must not.
 	$effect(() => {
 		const id = entries ? (selected ?? entries[0]?.id ?? null) : undefined;
 		if (id !== undefined) untrack(() => show(id));
@@ -339,7 +338,7 @@
 					{/if}
 				</div>
 			{/if}
-			{#if open.entry.id !== COMPOSE && open.entry.label === 'server.properties'}
+			{#if open.entry.label === 'server.properties'}
 				<p class="hint mb-2">
 					Keys set in the compose file are rewritten by the image on every start; change those under
 					<a

@@ -1,18 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { on } from 'svelte/events';
 	import Icon from './Icon.svelte';
 
 	let isDark = $state(false);
 
-	onMount(() => {
-		isDark = document.documentElement.dataset.theme === 'dark';
-		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-		const handleChange = (e: MediaQueryListEvent) => {
-			if (!localStorage.getItem('theme')) apply(e.matches);
-		};
-		mediaQuery.addEventListener('change', handleChange);
-		return () => mediaQuery.removeEventListener('change', handleChange);
-	});
+	function saved(): string | null {
+		try {
+			return localStorage.getItem('theme');
+		} catch {
+			return null; // Storage can be unavailable (private mode).
+		}
+	}
 
 	function apply(dark: boolean) {
 		isDark = dark;
@@ -24,9 +23,17 @@
 		try {
 			localStorage.setItem('theme', isDark ? 'dark' : 'light');
 		} catch {
-			// Storage can be unavailable (private mode, quota); the value is only a convenience.
+			// Storage can be unavailable (private mode, quota). The value is only a convenience.
 		}
 	}
+
+	onMount(() => {
+		isDark = document.documentElement.dataset.theme === 'dark';
+		// Without a saved choice the theme follows the system's.
+		return on(matchMedia('(prefers-color-scheme: dark)'), 'change', (e) => {
+			if (!saved()) apply(e.matches);
+		});
+	});
 </script>
 
 <button

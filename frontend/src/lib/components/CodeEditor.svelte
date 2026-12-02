@@ -8,7 +8,7 @@
 		/** Marked in the text (wavy underline), in the gutter and as a tinted line. */
 		problems?: FileProblem[];
 		label: string;
-		/** Moves when the caret does; the page shows it in its status line. */
+		/** Moves when the caret does. The page shows it in its status line. */
 		caret?: { line: number; column: number };
 	}
 
@@ -20,7 +20,7 @@
 		caret = $bindable({ line: 1, column: 1 })
 	}: Props = $props();
 
-	/** Must match .code-layer in app.css. */
+	// Must match .code-layer in app.css.
 	const LINE = 20;
 	const PAD = 8;
 	const INDENT = '  ';
@@ -29,12 +29,12 @@
 	let layer = $state<HTMLDivElement>();
 	let scrollTop = $state(0);
 	let focused = $state(false);
-	// Esc, then Tab, leaves the editor; otherwise Tab indents.
+	// Esc, then Tab, leaves the editor. Otherwise Tab indents.
 	let tabLeaves = false;
 
 	const lines = $derived(value.split('\n').length);
 	const byLine = $derived.by(() => {
-		// Built fresh on every change and never mutated afterwards, so it needs no reactivity of its own.
+		// Built fresh on every change and never mutated, so it needs no reactivity of its own.
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const map = new Map<number, { column: number; severity: string }>();
 		for (const p of problems) {
@@ -91,17 +91,9 @@
 		const block = area!.value.slice(from, to);
 		const changed = block.split('\n').map(change).join('\n');
 		if (changed === block) return;
-		const single = !block.includes('\n');
-		const shift = changed.length - block.length;
-		const caretAt = area!.selectionStart;
-		replace(
-			from,
-			to,
-			changed,
-			single
-				? [Math.max(from, caretAt + shift), Math.max(from, caretAt + shift)]
-				: [from, from + changed.length]
-		);
+		// One line keeps the caret where it was in the text. Several stay selected.
+		const at = Math.max(from, area!.selectionStart + changed.length - block.length);
+		replace(from, to, changed, block.includes('\n') ? [from, from + changed.length] : [at, at]);
 	}
 
 	function outdent(line: string): string {
@@ -140,7 +132,7 @@
 				editLines((l) => (l ? INDENT + l : l));
 			else replace(s, e, INDENT);
 		} else if (event.key === 'Enter' && !mod && !event.shiftKey && !event.altKey) {
-			// Keep the indentation; one step deeper after a YAML key without value or an opening bracket.
+			// Keep the indentation. One step deeper after a YAML key without value or an opening bracket.
 			const { selectionStart: s, selectionEnd: e } = area;
 			const start = area.value.lastIndexOf('\n', s - 1) + 1;
 			const before = area.value.slice(start, s);
@@ -180,9 +172,10 @@
 </script>
 
 <div
-	class="code-editor relative h-full overflow-hidden rounded-[var(--radius-control)] border border-line-2 bg-surface-1 transition-colors {focused
-		? 'border-accent'
-		: ''}"
+	class={[
+		'code-editor relative h-full overflow-hidden rounded-[var(--radius-control)] border border-line-2 bg-surface-1 transition-colors',
+		focused && 'border-accent'
+	]}
 	style="--gutter: {gutterWidth}"
 >
 	<!-- Line tints sit behind both the gutter and the text. -->
@@ -195,7 +188,7 @@
 		{/if}
 		{#each [...byLine] as [line, mark] (line)}
 			<div
-				class="absolute right-0 left-0 {mark.severity === 'error' ? 'bg-bad/10' : 'bg-warn/10'}"
+				class={['absolute right-0 left-0', mark.severity === 'error' ? 'bg-bad/10' : 'bg-warn/10']}
 				style="top: {top(line)}px; height: {LINE}px"
 			></div>
 		{/each}
@@ -207,14 +200,11 @@
 	>
 		<div class="code-layer" style="padding: {PAD}px 8px; transform: translateY({-scrollTop}px)">
 			{#each { length: lines }, i}
+				{@const mark = byLine.get(i + 1)}
 				<div
-					class={byLine.get(i + 1)?.severity === 'error'
-						? 'font-semibold text-bad'
-						: byLine.get(i + 1)
-							? 'font-semibold text-warn'
-							: focused && caret.line === i + 1
-								? 'text-ink-2'
-								: ''}
+					class={mark
+						? ['font-semibold', mark.severity === 'error' ? 'text-bad' : 'text-warn']
+						: { 'text-ink-2': focused && caret.line === i + 1 }}
 				>
 					{i + 1}
 				</div>
@@ -222,7 +212,7 @@
 		</div>
 	</div>
 
-	<!-- A div, not a pre: Svelte trims the whitespace around the content, and .code-layer keeps the text's own. -->
+	<!-- A div, not a pre: Svelte trims whitespace at element edges. .code-layer keeps the text's own. -->
 	<div
 		bind:this={layer}
 		class="code-layer code-pane pointer-events-none absolute top-0 right-0 bottom-0 overflow-hidden text-ink"

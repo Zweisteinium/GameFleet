@@ -10,7 +10,7 @@
 	import KnownUser from '#lib/components/KnownUser.svelte';
 	import RecoveryStep from '#lib/components/RecoveryStep.svelte';
 
-	/** checking → password → enroll → recovery; gone for a link that cannot be used, offline to retry. */
+	/** checking → password → enroll → recovery. Gone for a link that cannot be used, offline to retry. */
 	type Step = 'checking' | 'gone' | 'offline' | 'password' | 'enroll' | 'recovery';
 
 	let step = $state<Step>('checking');
@@ -27,11 +27,11 @@
 	const status = (err: unknown) => (err as { status?: number })?.status;
 
 	function problem(err: unknown, fallback: string): string {
+		const statusCode = status(err);
 		const detail = (err as { error?: { detail?: unknown } })?.error?.detail;
-		const code = status(err);
-		if (code && code < 500 && typeof detail === 'string') return detail;
-		if (code && code >= 500) return 'GameFleet could not answer. Try again in a moment.';
-		return code ? fallback : 'Could not reach GameFleet. Try again in a moment.';
+		if (!statusCode) return 'Could not reach GameFleet. Try again in a moment.';
+		if (statusCode >= 500) return 'GameFleet could not answer. Try again in a moment.';
+		return typeof detail === 'string' ? detail : fallback;
 	}
 
 	async function check() {
@@ -42,23 +42,25 @@
 			step = 'password';
 		} catch (err) {
 			error = problem(err, 'This invite link cannot be used.');
-			// Only an answer says the link is bad; without one (network, server down) it may still work.
-			const code = status(err);
-			step = code && code < 500 ? 'gone' : 'offline';
+			// Only an answer says the link is bad. Without one (network, server down) it may still work.
+			const statusCode = status(err);
+			step = statusCode && statusCode < 500 ? 'gone' : 'offline';
 			return;
 		}
-		// The token travels after '#', so browsers never send it to a server. Once the link proved valid it
-		// leaves the address bar and the history; it keeps working until the account is set up. Only now:
-		// the router refuses to change the address while the page is still being set up.
-		goto(resolve('/invite'), { shallow: true, replace: true }).catch(() => {
-			// The address keeps the token; harmless, it only works until the account is set up.
-		});
+		// Browsers never send the part after '#'. Once valid, the token leaves address bar and history (not
+		// earlier: the router refuses address changes during page setup). If refused it stays, and only works
+		// until the account is set up.
+		goto(resolve('/invite'), { shallow: true, replace: true }).catch(() => {});
 	}
 
 	onMount(() => {
-		token = decodeURIComponent(window.location.hash.slice(1));
-		if (!token) step = 'gone';
-		else check();
+		try {
+			token = decodeURIComponent(window.location.hash.slice(1));
+		} catch {
+			// Malformed escapes: a damaged link, treated like a missing token.
+		}
+		if (token) check();
+		else step = 'gone';
 	});
 
 	const tooShort = $derived(invite !== null && password.length < invite.password_min_length);
@@ -96,7 +98,7 @@
 				error = message;
 				step = 'gone';
 			} else if (status(err) === 401 && message.includes('expired')) {
-				// The QR code is valid for ten minutes; choosing the password again makes a new one.
+				// The QR code is valid for ten minutes. Choosing the password again makes a new one.
 				error = 'That took too long. Choose your password again to get a new QR code.';
 				step = 'password';
 			} else error = message;

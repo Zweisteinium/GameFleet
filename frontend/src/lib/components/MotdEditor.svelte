@@ -1,19 +1,4 @@
-<script lang="ts">
-	import MinecraftMOTD from './MinecraftMOTD.svelte';
-	import { applyCode, clearCodes, type Edit } from '#lib/motd.ts';
-
-	interface Props {
-		id: string;
-		value: string;
-		placeholder?: string;
-		disabled?: boolean;
-		onchange: (value: string) => void;
-	}
-
-	let { id, value, placeholder = '', disabled = false, onchange }: Props = $props();
-
-	let area = $state<HTMLTextAreaElement>();
-
+<script lang="ts" module>
 	// Minecraft's formatting codes: the 16 colours, then the styles. A colour code also ends every style.
 	const COLOURS: [string, string, string][] = [
 		['0', '#000000', 'Black'],
@@ -40,25 +25,37 @@
 		['m', 'S', 'Strikethrough', 'line-through'],
 		['k', '?', 'Obfuscated', '']
 	];
+</script>
 
-	const lines = $derived((value || '').split('\n').length);
+<script lang="ts">
+	import MinecraftMOTD from './MinecraftMOTD.svelte';
+	import { applyCode, clearCodes, type Edit } from '#lib/motd.ts';
 
-	/** Replace text through the editing commands, so Ctrl+Z undoes it like typing. */
-	function replace(from: number, to: number, text: string, select: [number, number]) {
-		if (!area) return;
-		area.focus();
-		area.setSelectionRange(from, to);
-		if (!document.execCommand('insertText', false, text)) {
-			area.setRangeText(text, from, to, 'end');
-			area.dispatchEvent(new Event('input', { bubbles: true }));
-		}
-		area.setSelectionRange(...select);
+	interface Props {
+		id: string;
+		value: string;
+		placeholder?: string;
+		disabled?: boolean;
+		onchange: (value: string) => void;
 	}
 
+	let { id, value, placeholder = '', disabled = false, onchange }: Props = $props();
+
+	let area = $state<HTMLTextAreaElement>();
+
+	const lines = $derived(value.split('\n').length);
+
+	/** Apply an edit through the editing command, so Ctrl+Z undoes it like typing. */
 	function run(edit: (text: string, start: number, end: number) => Edit) {
 		if (!area || disabled) return;
 		const { from, to, insert, select } = edit(area.value, area.selectionStart, area.selectionEnd);
-		replace(from, to, insert, select);
+		area.focus();
+		area.setSelectionRange(from, to);
+		if (!document.execCommand('insertText', false, insert)) {
+			area.setRangeText(insert, from, to, 'end');
+			area.dispatchEvent(new Event('input', { bubbles: true }));
+		}
+		area.setSelectionRange(...select);
 	}
 </script>
 
@@ -84,7 +81,7 @@
 		{#each STYLES as [code, letter, name, style] (code)}
 			<button
 				type="button"
-				class="btn-ghost h-5 min-w-5 px-1 font-mono text-[11px] {style}"
+				class={['btn-ghost h-5 min-w-5 px-1 font-mono text-[11px]', style]}
 				title="{name} §{code}"
 				aria-label="{name} §{code}"
 				onmousedown={(e) => e.preventDefault()}
@@ -123,7 +120,7 @@
 	{disabled}
 	{placeholder}
 	{value}
-	oninput={(e) => onchange((e.currentTarget as HTMLTextAreaElement).value)}></textarea>
+	oninput={(e) => onchange(e.currentTarget.value)}></textarea>
 <!-- As the multiplayer list shows it: two lines on a dark background. -->
 <div class="mt-2 rounded-[var(--radius-control)] bg-[#1e1e1e] px-3 py-2 text-sm leading-5">
 	{#if value || placeholder}

@@ -1,10 +1,9 @@
-"""Thin async wrapper around the Docker Engine API (docker-py is synchronous, so calls run in a thread).
+"""Async wrapper around the Docker Engine API. Docker-py is synchronous, so every call runs in a thread.
 
-Everything here works on the *list* representation of containers (one API call, no per-container inspect)
-except where the full config is needed (environment variables for RCON passwords).
+Works on the list representation of containers (one call, no inspect per container) except where the full config
+is needed.
 """
 import asyncio
-from contextlib import asynccontextmanager
 import io
 import logging
 import os
@@ -12,7 +11,9 @@ import re
 import tarfile
 import time
 import uuid
-from typing import Any, AsyncIterator, Callable, Iterable, Iterator, Optional
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from contextlib import asynccontextmanager, suppress
+from typing import Any
 
 import docker
 import docker.errors
@@ -31,49 +32,49 @@ IMAGE_ID = re.compile(r"^(sha256:)?[0-9a-f]{12,64}$")
 WILDCARD_IPS = {"", "0.0.0.0", "::"}
 STATES_MAX_AGE = 5.0  # seconds the container-state snapshot is shared between live queries
 POWER_TIMEOUT = 45  # seconds a container gets to shut down cleanly before it is killed
-LONG_TIMEOUT = 6 * 3600  # seconds for backup scripts and archive uploads; a world of many GB takes its time
+LONG_TIMEOUT = 6 * 3600  # seconds for backup scripts and archive uploads. A world of many GB takes its time
 HELPER_PREFIX = "gamefleet-helper-"
 
 
-def _host_cpu() -> tuple[Optional[int], Optional[int]]:
-    """Physical cores and threads of this machine from /proc/cpuinfo (containers see the host's)."""
+def _host_cpu() -> tuple[int | None, int | None]:
+    """Physical cores and threads of this machine (containers see the host's /proc/cpuinfo)."""
+    threads, cores, physical = 0, set(), "0"
     try:
-        text = open("/proc/cpuinfo").read()
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                match key.strip():
+                    case "processor":
+                        threads += 1
+                    case "physical id":
+                        physical = value.strip()
+                    case "core id":
+                        cores.add((physical, value.strip()))
     except OSError:
         return None, None
-    threads, cores, physical = 0, set(), "0"
-    for line in text.splitlines():
-        key, _, value = line.partition(":")
-        key, value = key.strip(), value.strip()
-        if key == "processor":
-            threads += 1
-        elif key == "physical id":
-            physical = value
-        elif key == "core id":
-            cores.add((physical, value))
-    return (len(cores) or None), (threads or None)
+    return len(cores) or None, threads or None
 
 
-# Docker reports threads only; the cores come from here, and only when the daemon runs on this machine.
+# Docker reports threads only. The cores come from here, and only when the daemon runs on this machine.
 HOST_CORES, HOST_THREADS = _host_cpu()
 
 
-def _proc_stat() -> Optional[tuple[int, int]]:
+def _proc_stat() -> tuple[int, int] | None:
     """Busy and total CPU time of the whole machine (jiffies, all threads) from /proc/stat."""
     try:
         with open("/proc/stat") as f:
             parts = f.readline().split()
     except OSError:
         return None
-    if not parts or parts[0] != "cpu" or len(parts) < 5:
+    if len(parts) < 6 or parts[0] != "cpu":
         return None
     values = [int(v) for v in parts[1:9]]  # user nice system idle iowait irq softirq steal
-    idle = values[3] + values[4]
-    return sum(values) - idle, sum(values)
+    total = sum(values)
+    return total - values[3] - values[4], total
 
 
-def _meminfo() -> tuple[Optional[int], Optional[int]]:
-    """Total and used memory of the whole machine in bytes; used leaves out what the kernel can reclaim."""
+def _meminfo() -> tuple[int | None, int | None]:
+    """Total and used memory of the whole machine in bytes. Used leaves out what the kernel can reclaim."""
     fields: dict[str, int] = {}
     try:
         with open("/proc/meminfo") as f:
@@ -81,11 +82,12 @@ def _meminfo() -> tuple[Optional[int], Optional[int]]:
                 key, _, value = line.partition(":")
                 if key in ("MemTotal", "MemAvailable"):
                     fields[key] = int(value.split()[0]) * 1024
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None, None
-    if "MemTotal" not in fields or "MemAvailable" not in fields:
-        return None, None
-    return fields["MemTotal"], fields["MemTotal"] - fields["MemAvailable"]
+    match fields:
+        case {"MemTotal": total, "MemAvailable": available}:
+            return total, total - available
+    return None, None
 
 
 def map_container(c: dict[str, Any]) -> ContainerInfo:
@@ -101,6 +103,7 @@ def map_container(c: dict[str, Any]) -> ContainerInfo:
         ContainerMount(type=m.get("Type", ""), source=m.get("Name") or m.get("Source", ""), destination=m.get("Destination", ""))
         for m in c.get("Mounts") or []
     ]
+    labels = c.get("Labels") or {}
     return ContainerInfo(
         id=c["Id"],
         name=(c.get("Names") or ["/?"])[0].lstrip("/"),
@@ -109,9 +112,9 @@ def map_container(c: dict[str, Any]) -> ContainerInfo:
         status=c.get("Status", ""),
         ports=sorted(ports, key=lambda p: (p.container_port, p.protocol)),
         mounts=mounts,
-        labels=c.get("Labels") or {},
-        compose_project=(c.get("Labels") or {}).get(COMPOSE_PROJECT),
-        compose_dir=(c.get("Labels") or {}).get(COMPOSE_DIR),
+        labels=labels,
+        compose_project=labels.get(COMPOSE_PROJECT),
+        compose_dir=labels.get(COMPOSE_DIR),
     )
 
 
@@ -132,7 +135,7 @@ def bindings_from_inspect(attrs: dict[str, Any]) -> list[dict[str, Any]]:
     return ports
 
 
-def container_ip(c: dict[str, Any]) -> Optional[str]:
+def container_ip(c: dict[str, Any]) -> str | None:
     for network in (c.get("NetworkSettings") or {}).get("Networks", {}).values():
         if ip := network.get("IPAddress"):
             return ip
@@ -148,30 +151,29 @@ class DockerUnavailable(Exception):
 
 
 class DockerService:
-    """One instance per process; `available` is re-checked lazily so a daemon that comes up later is picked up."""
+    """One instance per process. A daemon that was down is asked again after 30 s, so a late start is picked up."""
 
     def __init__(self):
-        self._client: Optional[docker.DockerClient] = None
-        self._long: Optional[docker.DockerClient] = None  # same daemon, patient enough for backups
-        self._error: Optional[str] = None
+        self._client: docker.DockerClient | None = None
+        self._long: docker.DockerClient | None = None  # same daemon, patient enough for backups
+        self._error: str | None = None
         self._checked_at = 0.0
         # Per container: last raw stats sample (for CPU deltas), last HostStats, last sizes.
         self._samples: dict[str, dict[str, Any]] = {}
         self._stats: dict[str, HostStats] = {}
-        self._sizes: dict[str, tuple[float, Optional[int], Optional[int]]] = {}
+        self._sizes: dict[str, tuple[float, int | None, int | None]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         # name -> state of every container, from one list call (live queries ask per server, in parallel).
-        self._states: Optional[tuple[float, dict[str, str]]] = None
+        self._states: tuple[float, dict[str, str]] | None = None
         self._states_lock = asyncio.Lock()
         # Whole-machine CPU: last /proc/stat reading (time, busy, total) and the percentage derived from it.
-        self._host_cpu: Optional[tuple[float, int, int, Optional[float]]] = None
+        self._host_cpu: tuple[float, int, int, float | None] | None = None
         self._host_cpu_lock = asyncio.Lock()
         # Container id -> what `complete` learned from inspect. Image and bindings never change for an id.
         self._completed: dict[str, dict[str, Any]] = {}
 
-    # ---- connection -------------------------------------------------------------------------------------
-
-    def _connect(self) -> docker.DockerClient:
+    def _connect(self, long: bool = False) -> docker.DockerClient:
+        """Blocking (from_env asks the daemon for its API version): call it in a thread."""
         if self._client is None and (self._error is None or time.monotonic() - self._checked_at > 30):
             self._checked_at = time.monotonic()
             try:
@@ -184,38 +186,36 @@ class DockerService:
                 log.warning("Docker daemon unavailable: %s", self._error)
         if self._client is None:
             raise DockerUnavailable(self._error or "Docker daemon unavailable")
-        return self._client
+        if not long:
+            return self._client
+        if self._long is None:
+            self._long = docker.from_env(timeout=LONG_TIMEOUT)
+        return self._long
 
-    async def status(self) -> tuple[bool, Optional[str]]:
+    async def status(self) -> tuple[bool, str | None]:
         try:
             await asyncio.to_thread(self._connect)
             return True, None
         except DockerUnavailable as exc:
             return False, str(exc)
 
-    async def _call(self, fn, *args, long: bool = False, **kwargs):
-        client = await asyncio.to_thread(self._connect)
-        if long:
-            if self._long is None:
-                self._long = docker.from_env(timeout=LONG_TIMEOUT)
-            client = self._long
+    async def _call[T](self, fn: Callable[[docker.DockerClient], T], long: bool = False) -> T:
+        client = await asyncio.to_thread(self._connect, long)
         try:
-            return await asyncio.to_thread(fn, client, *args, **kwargs)
-        except docker.errors.NotFound:
+            return await asyncio.to_thread(fn, client)
+        except docker.errors.APIError:
             raise
-        except (docker.errors.APIError, docker.errors.DockerException, OSError) as exc:
-            # Connection problems mean the daemon went away; force a reconnect on the next call.
-            if not isinstance(exc, docker.errors.APIError):
-                self._client = self._long = None
+        except docker.errors.DockerException, OSError:
+            # Not an answer from the daemon but a broken connection: reconnect on the next call.
+            self._client = self._long = None
             raise
-
-    # ---- listing --------------------------------------------------------------------------------------
 
     async def list_raw(self) -> list[dict[str, Any]]:
         return await self._call(lambda c: c.api.containers(all=True))
 
-    async def get_raw(self, name: str) -> Optional[dict[str, Any]]:
-        containers = await self._call(lambda c: c.api.containers(all=True, filters={"name": f"^/{name}$"}))
+    async def get_raw(self, name: str) -> dict[str, Any] | None:
+        # The filter is a regular expression: a "." in the name must not match any character.
+        containers = await self._call(lambda c: c.api.containers(all=True, filters={"name": f"^/{re.escape(name)}$"}))
         return containers[0] if containers else None
 
     async def complete(self, raw: dict[str, Any]) -> dict[str, Any]:
@@ -231,7 +231,7 @@ class DockerService:
         if patch is None:
             try:
                 attrs = await self.inspect(raw["Id"])
-            except (docker.errors.DockerException, OSError):
+            except docker.errors.DockerException, OSError:
                 return raw
             patch = {"Image": (attrs.get("Config") or {}).get("Image"), "Ports": bindings_from_inspect(attrs)}
             self._completed[raw["Id"]] = patch
@@ -244,15 +244,15 @@ class DockerService:
 
     async def port_conflicts(self, name: str) -> dict[str, list[str]]:
         """Running containers that hold a host port this container wants: {container: ["25565/tcp"]}.
-        Only Docker's own bindings are visible from here; a port taken by a host process surfaces when
+        Only Docker's own bindings are visible from here. A port taken by a host process surfaces when
         Docker refuses the start."""
         attrs = await self.inspect(name)
         wanted = [p for p in bindings_from_inspect(attrs) if p.get("PublicPort")]
         conflicts: dict[str, list[str]] = {}
         for other in await self.list_raw():
-            other_name = map_container(other).name
             if other.get("State") != "running" or other["Id"] == attrs.get("Id"):
                 continue
+            other_name = map_container(other).name
             for held in other.get("Ports") or []:
                 for want in wanted:
                     if (held.get("PublicPort") == want["PublicPort"] and held.get("Type", "tcp") == want["Type"]
@@ -262,13 +262,13 @@ class DockerService:
                             conflicts[other_name].append(label)
         return conflicts
 
-    async def states(self) -> Optional[dict[str, str]]:
+    async def states(self) -> dict[str, str] | None:
         """State of every container by name, or None when Docker cannot be asked."""
         async with self._states_lock:
             if self._states is None or time.monotonic() - self._states[0] > STATES_MAX_AGE:
                 try:
                     containers = await self.list_raw()
-                except (DockerUnavailable, docker.errors.DockerException, OSError):
+                except DockerUnavailable, docker.errors.DockerException, OSError:
                     return None
                 # "starting" while a running container's health check has not passed yet.
                 self._states = (time.monotonic(), {
@@ -286,18 +286,13 @@ class DockerService:
 
     async def env(self, name: str) -> dict[str, str]:
         data = await self.inspect(name)
-        result = {}
-        for entry in (data.get("Config") or {}).get("Env") or []:
-            key, _, value = entry.partition("=")
-            result[key] = value
-        return result
+        return dict(e.partition("=")[::2] for e in (data.get("Config") or {}).get("Env") or [])
 
-    async def read_file(self, name: str, path: str, limit: int = 4096) -> Optional[str]:
-        """Read a small text file from a running container without exec (uses the archive endpoint)."""
-        def read(c: docker.DockerClient) -> Optional[str]:
+    async def read_file(self, name: str, path: str, limit: int = 4096) -> str | None:
+        """A small text file from the container through the archive endpoint (no exec, works while stopped)."""
+        def read(c: docker.DockerClient) -> str | None:
             stream, _ = c.api.get_archive(name, path)
-            data = b"".join(stream)
-            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            with tarfile.open(fileobj=io.BytesIO(b"".join(stream))) as tar:
                 for member in tar.getmembers():
                     if member.isfile():
                         f = tar.extractfile(member)
@@ -308,12 +303,10 @@ class DockerService:
         except docker.errors.NotFound:
             return None
 
-    # ---- files and shells (backups) -------------------------------------------------------------------
-
     async def create_helper(self, name: str) -> str:
         """A container that shares every mount of `name` (volumes_from) and only sleeps: shell access to the
         data of a game server while it is stopped. It runs the game's own image, so nothing is pulled and the
-        same tar and chown are there; the entrypoint is replaced, so the game never starts."""
+        same tar and chown are there. The entrypoint is replaced, so the game never starts."""
         def run(c: docker.DockerClient) -> str:
             attrs = c.api.inspect_container(name)
             # Unique per use: a settings read must not replace the helper a running restore works in.
@@ -322,12 +315,17 @@ class DockerService:
                 image=attrs["Image"], entrypoint=["sleep"], command=["86400"], user="root", name=helper,
                 host_config=c.api.create_host_config(volumes_from=[name], network_mode="none"),
             )
-            c.api.start(helper)
+            try:
+                c.api.start(helper)
+            except BaseException:
+                with suppress(docker.errors.DockerException):
+                    c.api.remove_container(helper, force=True)
+                raise
             return helper
         return await self._call(run)
 
     async def remove_stale_helpers(self) -> int:
-        """Remove helpers left behind by a backend that stopped mid-job; call before any job runs."""
+        """Remove helpers left behind by a backend that stopped mid-job. Call before any job runs."""
         def run(c: docker.DockerClient) -> int:
             stale = [x["Id"] for x in c.api.containers(all=True, filters={"name": HELPER_PREFIX})
                      if any(n.lstrip("/").startswith(HELPER_PREFIX) for n in x.get("Names") or [])]
@@ -338,10 +336,8 @@ class DockerService:
 
     async def remove_container(self, name: str) -> None:
         def run(c: docker.DockerClient) -> None:
-            try:
+            with suppress(docker.errors.NotFound):
                 c.api.remove_container(name, force=True)
-            except docker.errors.NotFound:
-                pass
         await self._call(run)
 
     async def shell(self, name: str, script: str, env: dict[str, str]) -> tuple[int, str]:
@@ -351,22 +347,22 @@ class DockerService:
             exec_id = c.api.exec_create(name, ["sh", "-c", script], environment=env, user="root")
             output = c.api.exec_start(exec_id)
             code = c.api.exec_inspect(exec_id).get("ExitCode")
-            return code if code is not None else -1, output.decode("utf-8", errors="replace")
+            return -1 if code is None else code, output.decode("utf-8", errors="replace")
         return await self._call(run, long=True)
 
-    async def put_archive(self, name: str, path: str, data: "bytes | Iterable[bytes]") -> None:
+    async def put_archive(self, name: str, path: str, data: bytes | Iterable[bytes]) -> None:
         """Extract a tar stream into `path` of the container (works while it is stopped)."""
         await self._call(lambda c: c.api.put_archive(name, path, data), long=True)
 
     async def get_archive(self, name: str, path: str) -> tuple[Iterator[bytes], dict[str, Any]]:
-        """Tar stream of a path in the container plus its stat (size, mtime); works while it is stopped."""
+        """Tar stream of a path in the container plus its stat (size, mtime). Works while it is stopped."""
         return await self._call(lambda c: c.api.get_archive(name, path))
 
-    async def stat_file(self, name: str, path: str) -> Optional[dict[str, Any]]:
+    async def stat_file(self, name: str, path: str) -> dict[str, Any] | None:
         """Docker's stat of a path in the container (name, size, mode, mtime), None when it does not exist.
         A HEAD on the archive endpoint answers with the stat header only: no tar of the path is built, which
         for a world folder would mean packing gigabytes. Works while the container is stopped."""
-        def read(c: docker.DockerClient) -> Optional[dict[str, Any]]:
+        def read(c: docker.DockerClient) -> dict[str, Any] | None:
             response = c.api.head(c.api._url("/containers/{0}/archive", name), params={"path": path})
             if response.status_code == 404:
                 return None
@@ -375,31 +371,30 @@ class DockerService:
         return await self._call(read)
 
     @asynccontextmanager
-    async def container_shell(self, name: str) -> AsyncIterator[Callable]:
+    async def container_shell(self, name: str) -> AsyncIterator[Callable[..., Awaitable[str]]]:
         """`run(script, **env)` inside the game container while it runs, else in a helper that shares its
         mounts (create_helper). Raises RuntimeError with the script's last output line on failure."""
         running = (await self.inspect(name)).get("State", {}).get("Running")
         helper = None if running else await self.create_helper(name)
+
+        async def run(script: str, **env: str) -> str:
+            code, output = await self.shell(helper or name, script, env)
+            if code != 0:
+                raise RuntimeError(output.strip().splitlines()[-1] if output.strip() else f"script failed ({code})")
+            return output
         try:
-            async def run(script: str, **env: str) -> str:
-                code, output = await self.shell(helper or name, script, env)
-                if code != 0:
-                    raise RuntimeError(output.strip().splitlines()[-1] if output.strip() else f"script failed ({code})")
-                return output
             yield run
         finally:
             if helper:
                 await self.remove_container(helper)
 
-    # ---- creating servers -----------------------------------------------------------------------------
-
-    async def pull(self, image: str, progress) -> None:
-        """Pull repository:tag, calling progress(fraction) as layers download (from a worker thread)."""
-        repository, _, tag = image.rpartition(":")
+    async def pull(self, image: str, progress: Callable[[float], None]) -> None:
+        """Pull an image, calling progress(fraction) as layers download (from a worker thread)."""
         def run(c: docker.DockerClient) -> None:
             layers: dict[str, tuple[int, int]] = {}
-            best = 0.0  # layers announce their size one after another; never let the bar run backwards
-            for event in c.api.pull(repository, tag=tag, stream=True, decode=True):
+            best = 0.0  # layers announce their size one after another. Never let the bar run backwards
+            # docker-py splits the reference itself: registry ports, digests, and :latest when there is no tag.
+            for event in c.api.pull(image, stream=True, decode=True):
                 if event.get("error"):
                     raise docker.errors.APIError(event["error"])
                 detail = event.get("progressDetail") or {}
@@ -407,9 +402,8 @@ class DockerService:
                     layers[event["id"]] = (detail.get("current", 0), detail["total"])
                 elif event.get("id") in layers and event.get("status") in ("Download complete", "Pull complete"):
                     layers[event["id"]] = (layers[event["id"]][1], layers[event["id"]][1])
-                total = sum(t for _, t in layers.values())
-                if total:
-                    best = max(best, sum(c for c, _ in layers.values()) / total)
+                if total := sum(t for _, t in layers.values()):
+                    best = max(best, sum(done for done, _ in layers.values()) / total)
                     progress(best)
         await self._call(run, long=True)
 
@@ -417,10 +411,8 @@ class DockerService:
         data = await self._call(lambda c: c.api.logs(name, tail=tail))
         return data.decode("utf-8", errors="replace").splitlines()
 
-    # ---- power ----------------------------------------------------------------------------------------
-
     async def power(self, name: str, action: str) -> dict[str, Any]:
-        def run(c: docker.DockerClient):
+        def run(c: docker.DockerClient) -> dict[str, Any]:
             container = c.containers.get(name)
             # A longer stop_grace_period from the compose file wins: big worlds need their time to save.
             timeout = max(POWER_TIMEOUT, (container.attrs.get("Config") or {}).get("StopTimeout") or 0)
@@ -437,13 +429,10 @@ class DockerService:
             return container.attrs
         return await self._call(run)
 
-    # ---- stats ----------------------------------------------------------------------------------------
-
-    async def host_stats(self, name: str, data_path: Optional[str], world_path: Optional[str]) -> HostStats:
+    async def host_stats(self, name: str, data_path: str | None, world_path: str | None) -> HostStats:
         """CPU/memory from one `stats` sample per call (deltas against the previous call give CPU%),
         directory sizes from an occasional `du` inside the container. Both are cached per container."""
-        lock = self._locks.setdefault(name, asyncio.Lock())
-        async with lock:
+        async with self._locks.setdefault(name, asyncio.Lock()):
             now = time.monotonic()
             cached = self._stats.get(name)
             if cached and now - cached.sampled_at < STATS_MIN_INTERVAL:
@@ -468,11 +457,11 @@ class DockerService:
     async def _sample(self, name: str, now: float) -> HostStats:
         previous = self._samples.get(name)
 
-        def fetch(c: docker.DockerClient):
+        def fetch(c: docker.DockerClient) -> tuple[dict[str, Any], dict[str, Any] | None]:
             attrs = c.api.inspect_container(name)
             state = attrs["State"]
             # Without an earlier sample, let Docker take two (about a second apart) so the very first
-            # request already has a CPU value; afterwards one instant sample and the delta to the last one.
+            # request already has a CPU value. Afterwards one instant sample and the delta to the last one.
             one_shot = previous is not None and previous.get("started") == state.get("StartedAt")
             raw = c.api.stats(name, stream=False, one_shot=one_shot) if state.get("Running") else None
             return attrs, raw
@@ -485,14 +474,15 @@ class DockerService:
                 host_cpu.cancel()
             raise
         state = attrs["State"]
+        labels = (attrs.get("Config") or {}).get("Labels") or {}
         result = HostStats(
             container_name=name,
             state=state.get("Status", "unknown"),
             status="running" if state.get("Running") else state.get("Status", ""),
             started_at=state.get("StartedAt") if state.get("Running") else None,
             sampled_at=now,
-            compose_project=((attrs.get("Config") or {}).get("Labels") or {}).get(COMPOSE_PROJECT),
-            compose_dir=((attrs.get("Config") or {}).get("Labels") or {}).get(COMPOSE_DIR),
+            compose_project=labels.get(COMPOSE_PROJECT),
+            compose_dir=labels.get(COMPOSE_DIR),
         )
         if raw is None:
             self._samples.pop(name, None)
@@ -522,7 +512,7 @@ class DockerService:
         result.cpu_limited = 0 < limit < online
         result.cpu_limit = limit if result.cpu_limited else float(online)
         result.host_threads = online
-        result.host_cores = HOST_CORES if HOST_THREADS == online else None
+        result.host_cores = HOST_CORES if online == HOST_THREADS else None
         if result.cpu_percent is not None:
             result.cpu_share = round(min(100.0, result.cpu_percent / result.cpu_limit), 1)
 
@@ -534,14 +524,14 @@ class DockerService:
             result.memory_used = max(0, used - cache)
             result.memory_limit = mem.get("limit")
         # The whole machine, for the "everything else" part of the bars: only when Docker runs here.
-        if host_cpu and HOST_THREADS == online:
+        if host_cpu and online == HOST_THREADS:
             result.host_cpu_percent = await host_cpu
             result.host_memory_total, result.host_memory_used = _meminfo()
         elif host_cpu:
             host_cpu.cancel()
         return result
 
-    async def host_cpu_percent(self) -> Optional[float]:
+    async def host_cpu_percent(self) -> float | None:
         """How busy the whole machine is (0-100 over all threads), shared by every container's stats and cached
         like them. Without a recent reading two are taken half a second apart."""
         async with self._host_cpu_lock:
@@ -562,31 +552,28 @@ class DockerService:
             self._host_cpu = (now, current[0], current[1], percent)
             return percent
 
-    async def _du(self, name: str, data_path: Optional[str], world_path: Optional[str]) -> tuple[Optional[int], Optional[int]]:
-        def run(c: docker.DockerClient) -> list[Optional[int]]:
-            container = c.containers.get(name)
-            sizes: list[Optional[int]] = []
-            # One `du` per path: given nested paths in one call, du counts the inner one only once.
+    async def _du(self, name: str, data_path: str | None, world_path: str | None) -> tuple[int | None, int | None]:
+        def size(container: Any, path: str | None) -> int | None:
+            if not path:
+                return None
             # -k is understood by both GNU and busybox du.
-            for path in (data_path, world_path):
-                if not path:
-                    sizes.append(None)
-                    continue
-                code, output = container.exec_run(["du", "-sk", path], user="root")
-                first = output.decode("utf-8", errors="replace").split(None, 1)[0] if output.strip() else ""
-                if code == 0 and first.isdigit():
-                    sizes.append(int(first) * 1024)
-                else:
-                    log.info("du %s in %s failed (%s): %s", path, name, code, output[:200])
-                    sizes.append(None)
-            return sizes
+            code, output = container.exec_run(["du", "-sk", path], user="root")
+            first = output.decode("utf-8", errors="replace").split(None, 1)[0] if output.strip() else ""
+            if code == 0 and first.isdigit():
+                return int(first) * 1024
+            log.info("du %s in %s failed (%s): %s", path, name, code, output[:200])
+            return None
+
+        def run(c: docker.DockerClient) -> tuple[int | None, int | None]:
+            container = c.containers.get(name)
+            # One `du` per path: given nested paths in one call, du counts the inner one only once.
+            return size(container, data_path), size(container, world_path)
 
         try:
-            data_size, world_size = await self._call(run)
+            return await self._call(run)
         except Exception as exc:
             log.info("Could not measure sizes in %s: %s", name, exc)
             return None, None
-        return data_size, world_size
 
     def forget(self, name: str) -> None:
         for store in (self._samples, self._stats, self._sizes, self._locks):

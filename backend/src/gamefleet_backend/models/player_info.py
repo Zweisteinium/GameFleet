@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -7,21 +7,21 @@ PlayerListName = Literal["whitelist", "ops", "banned"]
 
 class PlayerEntry(BaseModel):
     name: str
-    uuid: Optional[str] = None
-    level: Optional[int] = None  # operators: permission level
-    reason: Optional[str] = None  # bans
-    created: Optional[str] = None  # bans, as the server wrote it
-    expires: Optional[str] = None  # bans: "forever" or a date
+    uuid: str | None = None
+    level: int | None = None  # operators: permission level
+    reason: str | None = None  # bans
+    created: str | None = None  # bans, as the server wrote it
+    expires: str | None = None  # bans: "forever" or a date
 
 
 class PlayerLists(BaseModel):
     """whitelist.json, ops.json and banned-players.json of a Minecraft (Java) server: the files are the
     source of truth, in-game commands and this page change the same lists."""
     supported: bool
-    reason: Optional[str] = None
-    # Changes go through the server console (RCON) while it runs, so they apply at once; else into the files.
+    reason: str | None = None
+    # Changes go through the server console (RCON) while it runs, so they apply at once. Else into the files.
     running: bool = False
-    whitelist_enabled: Optional[bool] = None  # white-list in server.properties
+    whitelist_enabled: bool | None = None  # white-list in server.properties
     whitelist: list[PlayerEntry] = []
     ops: list[PlayerEntry] = []
     banned: list[PlayerEntry] = []

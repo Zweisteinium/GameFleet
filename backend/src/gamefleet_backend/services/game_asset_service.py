@@ -1,9 +1,8 @@
-"""Downloads game artwork (poster + hero banner) once and serves it from a local disk cache."""
+"""Game artwork (poster and hero banner), downloaded once into a disk cache."""
 import asyncio
 import os
 import time
 from pathlib import Path
-from typing import Optional
 
 import aiohttp
 
@@ -11,7 +10,6 @@ from gamefleet_backend.models.game_server_type import GameServerType
 
 STEAM_CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps"
 
-# Steam app ids for games that are on Steam; artwork is fetched from the Steam CDN.
 STEAM_APP_IDS: dict[GameServerType, int] = {
     GameServerType.factorio: 427520,
     GameServerType.satisfactory: 526870,
@@ -42,7 +40,7 @@ STEAM_APP_IDS: dict[GameServerType, int] = {
     GameServerType.sons_of_the_forest: 1326470,
 }
 
-# Games without a Steam page get explicit URLs; anything missing here has no artwork (frontend shows a fallback).
+# Games without a Steam page. Games in neither table have no artwork (the frontend shows a fallback).
 CUSTOM_ASSETS: dict[GameServerType, dict[str, str]] = {
     GameServerType.minecraft: {
         "poster": "https://minecraft.wiki/images/Grass_Block_JE7_BE6.png",
@@ -54,53 +52,46 @@ CUSTOM_ASSETS: dict[GameServerType, dict[str, str]] = {
     },
 }
 
-ASSET_KINDS = {"poster": "library_600x900.jpg", "hero": "library_hero.jpg"}
+ASSET_KINDS = {"poster": "library_600x900.jpg", "hero": "library_hero.jpg"}  # file names on the Steam CDN
 CACHE_DIR = Path(os.getenv("ASSET_CACHE_DIR", "data/assets"))
-RETRY_FAILED_AFTER = 3600  # seconds before a failed download is attempted again
+RETRY_FAILED_AFTER = 3600  # seconds
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
 
-_failed: dict[str, float] = {}
-_locks: dict[str, asyncio.Lock] = {}
+_failed: dict[Path, float] = {}
+_locks: dict[Path, asyncio.Lock] = {}
 
 
-def asset_url(game: GameServerType, kind: str) -> Optional[str]:
+def asset_url(game: GameServerType, kind: str) -> str | None:
     if game in CUSTOM_ASSETS:
         return CUSTOM_ASSETS[game].get(kind)
-    app_id = STEAM_APP_IDS.get(game)
-    if app_id and kind in ASSET_KINDS:
+    if (app_id := STEAM_APP_IDS.get(game)) and kind in ASSET_KINDS:
         return f"{STEAM_CDN}/{app_id}/{ASSET_KINDS[kind]}"
     return None
 
 
-async def get_asset_path(game: GameServerType, kind: str) -> Optional[Path]:
-    """Return the cached file for this game/kind, downloading it on first use. None if unavailable."""
-    url = asset_url(game, kind)
-    if url is None:
+async def get_asset_path(game: GameServerType, kind: str) -> Path | None:
+    """The cached file, downloaded on first use. None if there is none."""
+    if (url := asset_url(game, kind)) is None:
         return None
-
     extension = ".png" if url.lower().endswith(".png") else ".jpg"
     path = CACHE_DIR / f"{game.value}_{kind}{extension}"
     if path.exists():
         return path
-
-    key = str(path)
-    if _failed.get(key, 0) > time.monotonic():
+    if _failed.get(path, 0) > time.monotonic():
         return None
-
-    lock = _locks.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with _locks.setdefault(path, asyncio.Lock()):
         if path.exists():
             return path
         try:
-            async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
-                async with session.get(url, headers={"User-Agent": "GameFleet/0.3"}) as response:
-                    response.raise_for_status()
-                    data = await response.read()
+            async with (aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session,
+                        session.get(url, headers={"User-Agent": "GameFleet/0.3"}) as response):
+                response.raise_for_status()
+                data = await response.read()
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(path.suffix + ".part")
             tmp.write_bytes(data)
             tmp.replace(path)
             return path
         except Exception:
-            _failed[key] = time.monotonic() + RETRY_FAILED_AFTER
+            _failed[path] = time.monotonic() + RETRY_FAILED_AFTER
             return None

@@ -34,7 +34,7 @@ export const GAME_LABELS: Record<GameServerType, string> = {
 };
 
 export function gameLabel(game: GameServerType): string {
-	return GAME_LABELS[game] ?? game.replace(/_/g, ' ');
+	return GAME_LABELS[game] ?? game.replaceAll('_', ' ');
 }
 
 /** Artwork is downloaded once by the backend and served from its disk cache. */
@@ -42,7 +42,7 @@ export function gameArtUrl(game: GameServerType, kind: 'poster' | 'hero'): strin
 	return `/api/games/${game}/${kind}`;
 }
 
-/** Games whose default artwork is an icon rather than a poster; shown framed like a server icon. */
+/** Games whose default artwork is an icon rather than a poster. Shown framed like a server icon. */
 export function hasIconArt(game: GameServerType): boolean {
 	return isMinecraft(game);
 }

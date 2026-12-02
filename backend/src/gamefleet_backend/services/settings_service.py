@@ -2,7 +2,6 @@
 import os
 import posixpath
 import socket
-from typing import Optional
 
 import docker.errors
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +30,7 @@ async def save_settings(session: AsyncSession, values: HostSettingsBase) -> Host
     return settings
 
 
-def mount_problem(servers_dir: Optional[str], mounts: Optional[list[dict]], exists: bool) -> Optional[str]:
+def mount_problem(servers_dir: str | None, mounts: list[dict] | None, exists: bool) -> str | None:
     """Why new servers cannot be created in servers_dir, or None. `mounts` are the backend container's own
     (None when it runs natively). Compose resolves ./data against the path it sees and hands that to the host
     daemon, so inside a container the folder has to be bind-mounted at the very same path."""
@@ -53,7 +52,7 @@ def mount_problem(servers_dir: Optional[str], mounts: Optional[list[dict]], exis
     return None
 
 
-async def servers_dir_problem(settings: HostSettingsBase) -> Optional[str]:
+async def servers_dir_problem(settings: HostSettingsBase) -> str | None:
     mounts = None
     if os.path.exists("/.dockerenv"):
         try:

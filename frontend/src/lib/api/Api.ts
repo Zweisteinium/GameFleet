@@ -438,7 +438,7 @@ export interface ContainerInfo {
 
 /**
  * ContainerMount
- * A persistent path of the container: this is what a future backup/restore will snapshot.
+ * A volume or bind mount of the container.
  */
 export interface ContainerMount {
 	/** Type */
@@ -894,7 +894,10 @@ export interface HTTPValidationError {
  * Settings of this GameFleet installation, edited on the Settings page (one row).
  */
 export interface HostSettingsBase {
-	/** Servers Dir */
+	/**
+	 * Servers Dir
+	 * @default "/opt"
+	 */
 	servers_dir?: string | null;
 	/**
 	 * Owner Uid
@@ -1050,9 +1053,9 @@ export interface LoginRequest {
 
 /**
  * LoginResult
- * `totp`: send a code with the challenge to `loginSecondFactor`. `enroll`: no authenticator yet; show
+ * `totp`: send a code with the challenge to `loginSecondFactor`. `enroll`: no authenticator yet. Show
  * `totp_uri` as a QR code (or `totp_secret` to type in) and send its first code with the challenge.
- * `ok`: signed in with `token`; after an enrollment `recovery_codes` holds the codes, shown only this once.
+ * `ok`: signed in with `token`. After an enrollment `recovery_codes` holds the codes, shown only this once.
  */
 export interface LoginResult {
 	/** Status */
@@ -1440,7 +1443,10 @@ export interface SettingsUpdate {
 
 /** SettingsView */
 export interface SettingsView {
-	/** Servers Dir */
+	/**
+	 * Servers Dir
+	 * @default "/opt"
+	 */
 	servers_dir?: string | null;
 	/**
 	 * Owner Uid
@@ -1951,7 +1957,7 @@ export class HttpClient<SecurityDataType = unknown> {
 
 /**
  * @title Game Server Dashboard API
- * @version 2.6.1
+ * @version 2.6.2
  *
  * API for managing and monitoring game servers
  */
@@ -1995,7 +2001,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 		});
 
 	/**
-	 * @description Create the server in the background; follow it with /jobs/{id}.
+	 * @description Create the server in the background. Follow it with /jobs/{id}.
 	 *
 	 * @tags create
 	 * @name CreateServer
@@ -2106,7 +2112,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 	};
 	invite = {
 		/**
-		 * @description Who an invite link is for. 410 for a link that is unknown, used, replaced or expired; such attempts count towards the per-address sign-in limit.
+		 * @description Who an invite link is for. 410 for a link that is unknown, used, replaced or expired. Such attempts count towards the per-address sign-in limit.
 		 *
 		 * @tags auth
 		 * @name GetInvite
@@ -2124,7 +2130,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Choose the password for an invite. Answers like `login` for a user without authenticator (`enroll` with QR data); the password and the authenticator take effect once `loginSecondFactor` accepts the first code. 400 for a password that is too weak, 410 for an unusable invite.
+		 * @description Choose the password for an invite. Answers like `login` for a user without authenticator (`enroll` with QR data). The password and the authenticator take effect once `loginSecondFactor` accepts the first code. 400 for a password that is too weak, 410 for an unusable invite.
 		 *
 		 * @tags auth
 		 * @name AcceptInvite
@@ -2420,7 +2426,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Start, stop or restart the container behind a Docker-linked server. A start answers 409 with the containers that hold its host ports; repeat it with `stop_conflicting` to stop those servers first.
+		 * @description Start, stop or restart the container behind a Docker-linked server. A start answers 409 with the containers that hold its host ports. Repeat it with `stop_conflicting` to stop those servers first.
 		 *
 		 * @tags servers
 		 * @name PowerServer
@@ -2514,7 +2520,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Restore one of the listed backups. The server is stopped while it is applied and started again afterwards. Runs in the background; poll the job.
+		 * @description Restore one of the listed backups. The server is stopped while it is applied and started again afterwards. Runs in the background. Poll the job.
 		 *
 		 * @tags servers
 		 * @name RestoreBackup
@@ -2534,7 +2540,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Replace the world with an uploaded archive or save file (raw request body), same sequence as a restore. Runs in the background; poll the job.
+		 * @description Replace the world with an uploaded archive or save file (raw request body), same sequence as a restore. Runs in the background. Poll the job.
 		 *
 		 * @tags servers
 		 * @name RestoreUpload
@@ -2640,7 +2646,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Write changed settings into the settings file; the server reads them on its next start.
+		 * @description Write changed settings into the settings file. The server reads them on its next start.
 		 *
 		 * @tags servers
 		 * @name UpdateSettings
@@ -2686,7 +2692,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Replace one of the listed text files; JSON files must parse.
+		 * @description Replace one of the listed text files. JSON files must parse.
 		 *
 		 * @tags servers
 		 * @name UpdateConfigFile
@@ -2706,7 +2712,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Problems in an edited file (line and column), as the raw editor marks them; nothing is written.
+		 * @description Problems in an edited file (line and column), as the raw editor marks them. Nothing is written.
 		 *
 		 * @tags servers
 		 * @name CheckConfigFile
@@ -2820,7 +2826,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description Replace the compose file; `docker compose config` must accept it. The old one is kept as .gamefleet-bak.
+		 * @description Replace the compose file. `docker compose config` must accept it. The old one is kept as .gamefleet-bak.
 		 *
 		 * @tags servers
 		 * @name UpdateComposeFile
@@ -2840,7 +2846,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
-		 * @description YAML problems of an edited compose file (line and column); `docker compose config` runs on save.
+		 * @description YAML problems of an edited compose file (line and column). `docker compose config` runs on save.
 		 *
 		 * @tags servers
 		 * @name CheckComposeFile
@@ -2959,7 +2965,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 	};
 	importAll = {
 		/**
-		 * @description Import every running, labelled or well-known game-server container that is not in the fleet yet.
+		 * @description Import every running container with a well-known game-server image that is not in the fleet yet.
 		 *
 		 * @tags docker
 		 * @name ImportAllContainers

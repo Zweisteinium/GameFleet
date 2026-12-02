@@ -3,19 +3,20 @@
 A container becomes a GameFleet server with ``source = "docker"`` and ``container_name`` set. The name
 is the link (compose keeps it across recreations, the id does not). Nothing is imported on its own:
 the user imports single containers, or all running ones with a known image. Everything is read from the
-container itself (image, ports, environment, mounts); GameFleet defines no container labels.
+container itself (image, ports, environment, mounts). GameFleet defines no container labels.
 """
 import asyncio
 import logging
 import os
-from typing import Any, Optional
+from typing import Any, ClassVar
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from gamefleet_backend.db.models.game_server import GameServer, IgnoredContainer
 from gamefleet_backend.db.session import async_session
-from gamefleet_backend.models.container_catalog import lookup_image, lookup_keyword, NEVER
+from gamefleet_backend.models.container_catalog import NEVER, lookup_image, lookup_keyword
 from gamefleet_backend.models.container_info import ContainerInfo, DetectedGame, DiscoveredContainer
 from gamefleet_backend.models.game_server_type import GAME_CATALOG, GameServerType, QueryProtocol
 from gamefleet_backend.services import modpack_service
@@ -25,18 +26,18 @@ from gamefleet_backend.services.docker_service import (
 
 log = logging.getLogger(__name__)
 
-DISCOVERY_INTERVAL = float(os.getenv("DOCKER_DISCOVERY_INTERVAL", "60"))  # seconds; 0 disables the loop
-# Detections that "import all" trusts; name and port guesses are imported one by one after a look.
+DISCOVERY_INTERVAL = float(os.getenv("DOCKER_DISCOVERY_INTERVAL", "60"))  # seconds. 0 disables the loop
+# Detections that "import all" trusts. Name and port guesses are imported one by one after a look.
 CERTAIN_CONFIDENCE = {"image"}
 
 
-def _game_from_ports(info: ContainerInfo) -> Optional[GameServerType]:
+def _game_from_ports(info: ContainerInfo) -> GameServerType | None:
     exposed = {p.container_port for p in info.ports}
     matches = [game for game, spec in GAME_CATALOG.items() if spec.default_port in exposed]
     return matches[0] if len(matches) == 1 else None
 
 
-def detect(raw: dict[str, Any], game: Optional[GameServerType] = None) -> Optional[DetectedGame]:
+def detect(raw: dict[str, Any], game: GameServerType | None = None) -> DetectedGame | None:
     """Fingerprint one container (list representation). None when it does not look like a game server.
     `game` is the user's choice (at import, or the game of the linked server) and overrides the guess."""
     info = map_container(raw)
@@ -62,17 +63,15 @@ def detect(raw: dict[str, Any], game: Optional[GameServerType] = None) -> Option
 
     spec = GAME_CATALOG[game]
     if fingerprint and fingerprint.game != game:
-        fingerprint = None  # the user's choice overrides the image; do not mix in the image's paths
+        fingerprint = None  # the user's choice overrides the image. Do not mix in the image's paths
 
-    # Ports inside the container: image knowledge, else the game's defaults.
-    port = (fingerprint.port if fingerprint else None) or spec.default_port
-    query_port = fingerprint.query_port if fingerprint else None
-    if query_port is None and spec.protocol == QueryProtocol.a2s:
-        query_port = spec.resolve_query_port(port, None)
+    # Ports inside the container.
+    port = spec.default_port
+    query_port = spec.resolve_query_port(port, None) if spec.protocol == QueryProtocol.a2s else None
     rcon_port = (fingerprint.rcon_port if fingerprint else None) or spec.default_rcon_port
 
     # Translate to what is reachable from the host. The game port (and the query/RCON port when the
-    # protocol depends on it) must be reachable; an unpublished optional RCON port is simply dropped.
+    # protocol depends on it) must be reachable. An unpublished optional RCON port is simply dropped.
     published = {p.container_port: p.host_port for p in info.ports if p.host_port}
     host_net = network_mode(raw) == "host"
     ip = container_ip(raw)
@@ -114,43 +113,38 @@ def detect(raw: dict[str, Any], game: Optional[GameServerType] = None) -> Option
     )
 
 
-async def resolve_rcon_password(name: str, image: str) -> Optional[str]:
+async def resolve_rcon_password(name: str, image: str) -> str | None:
     """The container's environment variable, else a file inside the container, as the image is known to use."""
     fingerprint = lookup_image(image)
-    env_name = fingerprint.rcon_password_env if fingerprint else None
-    if env_name:
-        env = await docker_service.env(name)
-        if value := env.get(env_name):
+    if fingerprint and fingerprint.rcon_password_env:
+        if value := (await docker_service.env(name)).get(fingerprint.rcon_password_env):
             return value
-    file_path = fingerprint.rcon_password_file if fingerprint else None
-    if file_path:
-        content = await docker_service.read_file(name, file_path)
-        if content and content.strip():
-            return content.strip().splitlines()[0]
+    if fingerprint and fingerprint.rcon_password_file:
+        if content := (await docker_service.read_file(name, fingerprint.rcon_password_file) or "").strip():
+            return content.splitlines()[0]
     return None
 
 
 class DockerDiscoveryService:
-    # container id -> pack named by its environment (None for no pack); shared by all instances.
-    _modpacks: dict[str, Optional[modpack_service.Modpack]] = {}
+    # container id -> pack named by its environment (None for no pack). Shared by all instances.
+    _modpacks: ClassVar[dict[str, modpack_service.Modpack | None]] = {}
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def _linked(self) -> dict[str, GameServer]:
-        rows = (await self.session.execute(select(GameServer).where(GameServer.source == "docker"))).scalars().all()
+        rows = await self.session.scalars(select(GameServer).where(GameServer.source == "docker"))
         return {row.container_name: row for row in rows if row.container_name}
 
     async def _ignored(self) -> set[str]:
-        return {row.container_name for row in (await self.session.execute(select(IgnoredContainer))).scalars().all()}
+        return set(await self.session.scalars(select(IgnoredContainer.container_name)))
 
     async def discover(self) -> list[DiscoveredContainer]:
-        """List containers that look like game servers; nothing is imported. Raises DockerUnavailable."""
-        raw_containers = await docker_service.list_raw()
+        """List containers that look like game servers. Nothing is imported. Raises DockerUnavailable."""
+        raw_containers = await asyncio.gather(*map(docker_service.complete, await docker_service.list_raw()))
         linked, ignored = await self._linked(), await self._ignored()
         results: list[DiscoveredContainer] = []
         for raw in raw_containers:
-            raw = await docker_service.complete(raw)
             info = map_container(raw)
             if info.name.startswith(HELPER_PREFIX):
                 continue  # a backup helper runs the game's image, but is not a server
@@ -187,18 +181,13 @@ class DockerDiscoveryService:
         moving between host and bridge networking)."""
         fields = {"address": detected.address, "port": detected.port, "query_port": detected.query_port,
                   "rcon_port": detected.rcon_port}
-        changed = {k: v for k, v in fields.items() if getattr(server, k) != v}
-        if not changed:
-            return
-        for key, value in changed.items():
-            setattr(server, key, value)
-        self.session.add(server)
-        await self.session.commit()
-        log.info("Updated container %s: %s", server.container_name, ", ".join(f"{k}={v}" for k, v in changed.items()))
+        if changed := await self._apply(server, fields):
+            summary = ", ".join(f"{k}={v}" for k, v in changed.items())
+            log.info("Updated container %s: %s", server.container_name, summary)
 
     async def _sync_modpack(self, server: GameServer, container_id: str) -> None:
         """Keep the detected modpack of a Minecraft server current. The environment is fixed for the life of a
-        container, so each container id is looked at once; a pack typed into the form is left alone."""
+        container, so each container id is looked at once. A pack typed into the form is left alone."""
         if server.game != GameServerType.minecraft or server.modpack_source == "manual":
             return
         if container_id not in self._modpacks:
@@ -213,16 +202,20 @@ class DockerDiscoveryService:
         if server.modpack_icon and not fields["modpack_icon"] and fields["modpack_version"] == server.modpack_version \
                 and pack and (pack.modrinth_id or pack.source == "file"):
             return  # Modrinth is unreachable right now: keep the title, link and icon it gave us earlier
-        changed = {k: v for k, v in fields.items() if getattr(server, k) != v}
-        if changed:
+        if await self._apply(server, fields):
+            log.info("Modpack of %s: %s", server.container_name, fields["modpack_name"] or "none")
+
+    async def _apply(self, server: GameServer, fields: dict[str, Any]) -> dict[str, Any]:
+        """Write the fields that differ. Returns them."""
+        if changed := {k: v for k, v in fields.items() if getattr(server, k) != v}:
             for key, value in changed.items():
                 setattr(server, key, value)
             self.session.add(server)
             await self.session.commit()
-            log.info("Modpack of %s: %s", server.container_name, fields["modpack_name"] or "none")
+        return changed
 
-    async def import_container(self, raw: dict[str, Any], detected: Optional[DetectedGame] = None,
-                               game: Optional[GameServerType] = None, name: Optional[str] = None) -> GameServer:
+    async def import_container(self, raw: dict[str, Any], detected: DetectedGame | None = None,
+                               game: GameServerType | None = None, name: str | None = None) -> GameServer:
         """Create (or re-sync) the GameFleet server for a container."""
         raw = await docker_service.complete(raw)
         info = map_container(raw)
@@ -254,7 +247,7 @@ class DockerDiscoveryService:
             if password:
                 server.rcon_password = password
         self.session.add(server)
-        await self.session.execute(IgnoredContainer.__table__.delete().where(IgnoredContainer.container_name == info.name))
+        await self.session.execute(delete(IgnoredContainer).where(IgnoredContainer.container_name == info.name))
         await self.session.commit()
         await self.session.refresh(server)
         await self._sync_modpack(server, info.id)
@@ -264,7 +257,7 @@ class DockerDiscoveryService:
         if ignored:
             await self.session.merge(IgnoredContainer(container_name=container_name))
         else:
-            await self.session.execute(IgnoredContainer.__table__.delete().where(IgnoredContainer.container_name == container_name))
+            await self.session.execute(delete(IgnoredContainer).where(IgnoredContainer.container_name == container_name))
         await self.session.commit()
 
 
@@ -276,8 +269,6 @@ async def discovery_loop() -> None:
                 await DockerDiscoveryService(session).discover()
         except DockerUnavailable:
             pass
-        except asyncio.CancelledError:
-            raise
         except Exception:
             log.exception("Docker discovery failed")
         await asyncio.sleep(DISCOVERY_INTERVAL)

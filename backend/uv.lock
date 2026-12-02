@@ -2,9 +2,6 @@ version = 1
 revision = 5
 requires-python = ">=3.15"
 
-[manifest]
-overrides = [{ name = "python-dotenv", specifier = ">=1.2.4" }]
-
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -295,7 +292,7 @@ wheels = [
 
 [[package]]
 name = "gamefleet-backend"
-version = "2.6.1"
+version = "2.6.2"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
@@ -307,7 +304,6 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "ruamel-yaml" },
-    { name = "satisfactory-api-client" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "sqlmodel" },
     { name = "uvicorn" },
@@ -329,7 +325,6 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "ruamel-yaml", specifier = ">=0.19.1" },
-    { name = "satisfactory-api-client", specifier = ">=0.2.1" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
     { name = "sqlmodel", specifier = ">=0.0.50" },
     { name = "uvicorn", specifier = ">=0.55.0" },
@@ -688,20 +683,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/c7/3b/ebda527b56beb90cb7652cb1c7e4f91f48649fbcd8d2eb2fb6e77cd3329b/ruamel_yaml-0.19.1.tar.gz", hash = "sha256:53eb66cd27849eff968ebf8f0bf61f46cdac2da1d1f3576dd4ccee9b25c31993", size = 142709, upload-time = "2026-01-02T16:50:31.84Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b8/0c/51f6841f1d84f404f92463fc2b1ba0da357ca1e3db6b7fbda26956c3b82a/ruamel_yaml-0.19.1-py3-none-any.whl", hash = "sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93", size = 118102, upload-time = "2026-01-02T16:50:29.201Z" },
-]
-
-[[package]]
-name = "satisfactory-api-client"
-version = "0.2.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "python-dotenv" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/58/aed420b9fde965c3da2d111ab13dc26397771b254192356e2cbd2d12da05/satisfactory_api_client-0.2.1.tar.gz", hash = "sha256:0dd286eabb7fc3d15068a2014df2e4e98cf4c949d69c66defb2528a0ec4bb31a", size = 15238, upload-time = "2026-04-02T07:24:03.798Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/df/bd5466bd3da406bd18eb3adf2785023bebe9462e215a0585ebb874a8a273/satisfactory_api_client-0.2.1-py3-none-any.whl", hash = "sha256:8f5df591ac1d860b85b645d464dd6eb3d2002e474c4ce23c9726c00dfd151a38", size = 16632, upload-time = "2026-04-02T07:24:02.701Z" },
 ]
 
 [[package]]

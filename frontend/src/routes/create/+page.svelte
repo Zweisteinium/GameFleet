@@ -26,13 +26,14 @@
 		['starting', 'Starting'],
 		['waiting', 'Waiting until it is ready']
 	];
+	const ORDER = PHASES.map(([phase]) => phase);
 
-	let templates = $state<Template[]>([]);
-	let settings = $state<SettingsView | null>(null);
+	let templates = $state.raw<Template[]>([]);
+	let settings = $state.raw<SettingsView | null>(null);
 	let loadError = $state<string | null>(null);
 
 	let step = $state(0);
-	let template = $state<Template | null>(null);
+	let template = $state.raw<Template | null>(null);
 	let name = $state('');
 	let slug = $state('');
 	let slugEdited = $state(false);
@@ -46,18 +47,17 @@
 	let stopConflicting = $state(false);
 	let showAdvanced = $state(false);
 
-	let versions = $state<string[]>([]);
+	let versions = $state.raw<string[]>([]);
 	let packQuery = $state('');
-	let packs = $state<ModrinthPack[]>([]);
-	let pack = $state<ModrinthPack | null>(null);
+	let packs = $state.raw<ModrinthPack[]>([]);
+	let pack = $state.raw<ModrinthPack | null>(null);
 	let packTimer: ReturnType<typeof setTimeout> | undefined;
 
-	let preview = $state<CreatePreview | null>(null);
+	let preview = $state.raw<CreatePreview | null>(null);
 	let previewing = $state(false);
 	let error = $state<string | null>(null);
 	let creating = $state(false);
-	let job = $state<CreateJob | null>(null);
-	let poll: ReturnType<typeof setInterval> | undefined;
+	let job = $state.raw<CreateJob | null>(null);
 
 	onMount(async () => {
 		if (!loggedIn()) return;
@@ -71,9 +71,20 @@
 		}
 	});
 
-	onDestroy(() => {
-		clearInterval(poll);
-		clearTimeout(packTimer);
+	onDestroy(() => clearTimeout(packTimer));
+
+	// One request at a time until the job finishes. The cleanup stops it when the page is left.
+	$effect(() => {
+		if (!job || job.finished_at) return;
+		const { id } = job;
+		const timer = setTimeout(async () => {
+			try {
+				job = (await api.jobs.getCreateJob(id)).data;
+			} catch (err) {
+				error = apiError(err, 'Lost track of the creation.');
+			}
+		}, 1500);
+		return () => clearTimeout(timer);
 	});
 
 	function defaultValue(variable: TemplateVariable): string {
@@ -98,6 +109,7 @@
 	);
 	const advanced = $derived(active.filter((v) => v.advanced));
 	const gamePort = $derived(template?.ports?.[0]?.port ?? 0);
+	const customPort = $derived(port && port !== gamePort ? port : null);
 	const missing = $derived(
 		!name.trim() ||
 			!slug ||
@@ -127,6 +139,7 @@
 		pack = null;
 		packQuery = '';
 		packs = [];
+		error = null;
 		step = 1;
 		if (chosen.variables?.some((v) => v.suggest === 'minecraft-versions') && !versions.length) {
 			api.minecraftVersions
@@ -160,20 +173,22 @@
 	}
 
 	function searchPacks(variable: TemplateVariable, query: string) {
+		const q = query.trim();
 		packQuery = query;
 		pack = null;
-		values[variable.env] = query.trim();
+		values[variable.env] = q;
 		clearTimeout(packTimer);
-		if (query.trim().length < 2) {
+		if (q.length < 2) {
 			packs = [];
 			return;
 		}
 		packTimer = setTimeout(async () => {
-			try {
-				packs = (await api.modrinthPacks.searchModrinthPacks({ q: query.trim() })).data;
-			} catch {
-				packs = [];
-			}
+			const found = await api.modrinthPacks.searchModrinthPacks({ q }).then(
+				(r) => r.data,
+				() => []
+			);
+			// A late answer must not replace a newer query's list or reopen it after a pick.
+			if (!pack && packQuery.trim() === q) packs = found;
 		}, 300);
 	}
 
@@ -205,7 +220,7 @@
 			slug,
 			values: sent,
 			tag: tag || null,
-			port: port && port !== gamePort ? port : null,
+			port: customPort,
 			eula,
 			is_public: isPublic,
 			start: startNow,
@@ -233,15 +248,6 @@
 		try {
 			job = (await api.createServer(request())).data;
 			step = 3;
-			poll = setInterval(async () => {
-				try {
-					job = (await api.jobs.getCreateJob(job!.id)).data;
-					if (job.finished_at) clearInterval(poll);
-				} catch (err) {
-					clearInterval(poll);
-					error = apiError(err, 'Lost track of the creation.');
-				}
-			}, 1500);
 		} catch (err) {
 			error = apiError(err, 'Could not create the server.');
 		} finally {
@@ -249,31 +255,31 @@
 		}
 	}
 
-	function phaseState(
-		phase: CreateJob['phase']
-	): 'done' | 'active' | 'todo' | 'failed' | 'skipped' {
+	function phaseState(index: number): 'done' | 'active' | 'todo' | 'failed' | 'skipped' {
 		if (!job) return 'todo';
-		const order = PHASES.map(([p]) => p);
-		const index = order.indexOf(phase);
-		const reached =
-			job.phase === 'done' || job.phase === 'failed' ? order.length : order.indexOf(job.phase);
 		if (job.phase === 'failed') {
+			// A failed job does not say where. A started container failed waiting, a created one starting.
 			const last = job.started
-				? order.indexOf('waiting')
+				? ORDER.indexOf('waiting')
 				: job.server_id
-					? order.indexOf('starting')
+					? ORDER.indexOf('starting')
 					: -1;
-			if (index <= last) return index === last ? 'failed' : 'done';
-			return 'todo';
+			return index < last ? 'done' : index === last ? 'failed' : 'todo';
 		}
-		if (job.phase === 'done' && !job.started && index >= order.indexOf('starting'))
-			return 'skipped';
-		if (index < reached) return 'done';
-		return index === reached ? 'active' : 'todo';
+		if (job.phase === 'done')
+			return !job.started && index >= ORDER.indexOf('starting') ? 'skipped' : 'done';
+		const reached = ORDER.indexOf(job.phase);
+		return index < reached ? 'done' : index === reached ? 'active' : 'todo';
 	}
 </script>
 
 <svelte:head><title>New server · GameFleet</title></svelte:head>
+
+{#snippet failure()}
+	{#if error}
+		<p class="notice tone-bad"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</p>
+	{/if}
+{/snippet}
 
 <div class="mx-auto max-w-3xl pt-6">
 	<a href={resolve('/main')} class="meta mb-3 hover:text-ink">
@@ -294,16 +300,16 @@
 			<ol class="mt-3 mb-6 flex items-center gap-2 text-xs font-medium text-ink-3">
 				{#each STEPS as label, index (label)}
 					<li
-						class="flex items-center gap-2 {index === step
-							? 'text-accent'
-							: index < step
-								? 'text-ink-2'
-								: ''}"
+						class={[
+							'flex items-center gap-2',
+							index === step ? 'text-accent' : index < step && 'text-ink-2'
+						]}
 					>
 						<span
-							class="grid h-6 w-6 place-items-center rounded-full border {index === step
-								? 'border-accent bg-accent-soft'
-								: 'border-line-2'}"
+							class={[
+								'grid h-6 w-6 place-items-center rounded-full border',
+								index === step ? 'border-accent bg-accent-soft' : 'border-line-2'
+							]}
 						>
 							{index + 1}
 						</span>{label}
@@ -464,7 +470,7 @@
 							{:else}
 								<input
 									id="cr-{variable.env}"
-									class="input {variable.suggest ? 'font-mono' : ''}"
+									class={['input', variable.suggest && 'font-mono']}
 									type={variable.type === 'number' ? 'number' : 'text'}
 									value={current(variable.env)}
 									oninput={(e) => setValue(variable, e.currentTarget.value)}
@@ -553,9 +559,7 @@
 					</label>
 				{/if}
 
-				{#if error}<p class="notice tone-bad">
-						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
-					</p>{/if}
+				{@render failure()}
 				<div class="flex justify-between">
 					<button type="button" class="btn-ghost" onclick={() => (step = 0)}>Back</button>
 					<button class="btn-primary" type="submit" disabled={missing || previewing}>
@@ -576,7 +580,7 @@
 					<dd class="font-mono">{preview.container_name}</dd>
 					<dt class="text-ink-2">Players connect to</dt>
 					<dd class="font-mono">
-						{settings.public_address ?? 'this host'}{port && port !== gamePort ? `:${port}` : ''}
+						{settings.public_address ?? 'this host'}{customPort ? `:${customPort}` : ''}
 						<span class="text-ink-3">({preview.ports.join(', ')})</span>
 					</dd>
 					{#if preview.secrets.length}
@@ -642,9 +646,7 @@
 						{#each preview.problems as problem (problem)}<li>{problem}</li>{/each}
 					</ul>
 				{/if}
-				{#if error}<p class="notice tone-bad">
-						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
-					</p>{/if}
+				{@render failure()}
 
 				<div class="flex justify-between">
 					<button class="btn-ghost" onclick={() => (step = 1)}>Back</button>
@@ -664,12 +666,13 @@
 					<p class="hint font-mono break-all">{job.folder}</p>
 				</div>
 				<ol class="space-y-2">
-					{#each PHASES as [phase, label] (phase)}
-						{@const state = phaseState(phase)}
+					{#each PHASES as [phase, label], index (phase)}
+						{@const state = phaseState(index)}
 						<li
-							class="flex items-center gap-3 text-sm {state === 'todo' || state === 'skipped'
-								? 'text-ink-3'
-								: ''}"
+							class={[
+								'flex items-center gap-3 text-sm',
+								(state === 'todo' || state === 'skipped') && 'text-ink-3'
+							]}
 						>
 							<span class="grid h-5 w-5 place-items-center">
 								{#if state === 'done'}<Icon name="check" size={16} class="text-ok" />
@@ -714,9 +717,7 @@
 						{job.error}
 					</p>
 				{/if}
-				{#if error}<p class="notice tone-bad">
-						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
-					</p>{/if}
+				{@render failure()}
 
 				<div class="flex justify-end gap-2">
 					<a href={resolve('/main')} class="btn-ghost">Back to servers</a>

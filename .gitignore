@@ -1,69 +1,27 @@
-# =========================
-#  Node / SvelteKit / Vite
-# =========================
-
+# Node / SvelteKit
 node_modules/
+.pnpm-store/
 .svelte-kit/
-.build/
-.output/
-.vercel/
-.netlify/
-.wrangler/
-dist/
 build/
+dist/
+vite.config.*.timestamp-*
 
-# Logs
-npm-debug.log*
-pnpm-debug.log*
-*.log
-
-# Vite cache files
-vite.config.js.timestamp-*
-vite.config.ts.timestamp-*
-
-# =========================
-#  Python / FastAPI / Alembic
-# =========================
-
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
 .venv/
-
-# Build artifacts
 *.egg-info/
-*.egg
-build/
-dist/
+backend/data/
 
-# Logs / runtime files
+# Local
+.env
+db-dev/
 *.log
 *.pid
-
-# =========================
-#  Tooling / IDE / System
-# =========================
-
-# Database and dev data
-db-dev/
-
-# Env
-.env
-
-# VSCode / JetBrains
-# .vscode/
-# .idea/
-
-# OS files
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# Temporary or local files
-*.swp
-*.swo
+*.sw?
 *~
 tmp/
 temp/
-# Backend asset cache
-backend/data/
+.DS_Store
+Thumbs.db
+desktop.ini

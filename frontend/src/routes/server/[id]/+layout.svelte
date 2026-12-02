@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onMount, onDestroy, type Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { api } from '#lib/api/ApiService.ts';
 	import type { GameServerPublic, HostStats, PowerConflictDetail } from '#lib/api/Api.ts';
 	import { gameArtUrl, gameLabel } from '#lib/games.ts';
@@ -30,28 +30,29 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	const REFRESH_INTERVAL_MS = 30000;
-
-	let server = $state<GameServerPublic | null>(null);
-	let loading = $state(true);
-	let error = $state<string | null>(null);
-	let editing = $state(false);
-	let deleting = $state(false);
-	let refreshInterval: ReturnType<typeof setInterval>;
-
-	const serverId = page.params.id ?? '';
-	// Live data comes from the shared cache: instant when arriving from the dashboard, refreshed in the background.
-	const liveInfo = $derived(live.info[serverId] ?? null);
-	const hostStats = $derived(live.host[serverId]);
-	const refreshing = $derived(live.pending[serverId] ?? false);
-	const isLocal = $derived(server?.source === 'docker');
-
+	const REFRESH_INTERVAL_MS = 30_000;
 	const MODPACK_SITES: Record<string, string> = {
 		modrinth: 'Modrinth',
 		curseforge: 'CurseForge',
 		ftb: 'Feed The Beast',
 		official: 'Website'
 	};
+
+	let server = $state<GameServerPublic | null>(null);
+	let loading = $state(true);
+	let error = $state<string | null>(null);
+	let editing = $state(false);
+	let deleting = $state(false);
+
+	const serverId = page.params.id ?? '';
+	// Shared cache: instant when coming from the dashboard, refreshed in the background.
+	const liveInfo = $derived(live.info[serverId] ?? null);
+	const hostStats = $derived(live.host[serverId]);
+	const refreshing = $derived(live.pending[serverId] ?? false);
+	const isLocal = $derived(server?.source === 'docker');
+	const running = $derived(hostStats?.state === 'running');
+	const admin = $derived(isLocal && loggedIn());
+
 	/** Link label for a typed URL: Modrinth and CurseForge by name, anything else by host. */
 	function modpackHost(url: string): string {
 		try {
@@ -61,8 +62,6 @@
 			return 'Link';
 		}
 	}
-	const running = $derived(hostStats?.state === 'running');
-	const admin = $derived(isLocal && loggedIn());
 
 	type TabRoute =
 		| '/server/[id]'
@@ -71,13 +70,13 @@
 		| '/server/[id]/mods'
 		| '/server/[id]/backups'
 		| '/server/[id]/files';
-	// Tabs below the header; a server with nothing but live data gets none.
+	// A server with nothing but live data gets no tab bar.
 	const tabs = $derived.by(() => {
 		const list: { route: TabRoute; label: string; icon: string; count?: number }[] = [
 			{ route: '/server/[id]', label: 'Overview', icon: 'activity' }
 		];
 		if (admin) list.push({ route: '/server/[id]/settings', label: 'Settings', icon: 'sliders' });
-		// Whitelist, operators and bans: the files of a Minecraft (Java) server.
+		// Whitelist, operators and bans are files of a Minecraft Java server.
 		if (admin && server?.game === 'minecraft')
 			list.push({ route: '/server/[id]/players', label: 'Players', icon: 'user-check' });
 		if (liveInfo?.mods?.length)
@@ -87,24 +86,24 @@
 				icon: 'layers',
 				count: liveInfo.mods.length
 			});
-		if (admin) {
-			list.push({ route: '/server/[id]/backups', label: 'Backups', icon: 'archive' });
-			list.push({ route: '/server/[id]/files', label: 'Files', icon: 'file-text' });
-		}
+		if (admin)
+			list.push(
+				{ route: '/server/[id]/backups', label: 'Backups', icon: 'archive' },
+				{ route: '/server/[id]/files', label: 'Files', icon: 'file-text' }
+			);
 		return list;
 	});
 	const activeTab = $derived(page.route.id);
 
-	// Settings and Files read the compose file and the settings file: start that on hover, not on click.
+	// Settings and Files read the compose and settings files: start that on hover, not on click.
 	function prefetchTab(route: TabRoute) {
 		if (route === '/server/[id]/settings' || route === '/server/[id]/files')
 			prefetchServerFiles(serverId);
 	}
 
-	// The tabs keep the scroll position (data-sveltekit-reset), but a new tab often renders shorter at first
-	// (a skeleton, or nothing while it loads) and the browser then pulls the page up. Hold the tab area tall
-	// enough to keep the position; the hold shrinks as the page is scrolled up and is moot once the tab is
-	// taller by itself.
+	// Tabs keep the scroll position (data-sveltekit-reset), but a new tab often renders shorter at first
+	// (skeleton, or nothing while loading) and the browser pulls the page up. Hold the tab area tall enough to
+	// keep the position. The hold shrinks as the page scrolls up and is moot once the tab is taller itself.
 	let tabArea = $state<HTMLElement>();
 	let hold = $state(0);
 	const needed = () =>
@@ -121,14 +120,8 @@
 	}
 
 	async function fetchServerData() {
-		if (!serverId) {
-			error = 'Server ID is required';
-			loading = false;
-			return;
-		}
 		try {
 			server = (await api.serverId.getServerById(serverId)).data;
-			error = null;
 		} catch (err) {
 			console.error('Failed to fetch server data:', err);
 			error = 'This server could not be loaded.';
@@ -139,13 +132,12 @@
 	}
 
 	async function refreshLiveInfo() {
-		if (!serverId) return;
-		await Promise.all([refreshServer(serverId), isLocal ? refreshHostStats(serverId) : null]);
+		await Promise.all([refreshServer(serverId), isLocal && refreshHostStats(serverId)]);
 	}
 
 	/**
-	 * Run a container action; a 409 with GameFleet servers holding the port offers to stop those first.
-	 * False when the user declined that, so callers do not report an action that never ran.
+	 * Run a container action. A 409 from GameFleet servers holding the port offers to stop those first.
+	 * False when the user declined, so callers do not report an action that never ran.
 	 */
 	async function withPortCheck(
 		run: (stopConflicting: boolean) => Promise<HostStats>
@@ -154,7 +146,7 @@
 		try {
 			live.host[server.id] = await run(false);
 		} catch (err) {
-			// 409: another container holds this server's host port (instances of one game usually share it).
+			// 409: another container holds the host port. Instances of one game usually share it.
 			const detail = (err as { error?: { detail?: PowerConflictDetail } })?.error?.detail;
 			const holders = detail?.conflicts ?? [];
 			if (!holders.length || !holders.every((c) => c.server_id)) throw err;
@@ -260,10 +252,9 @@
 	onMount(() => {
 		restoreLive();
 		fetchServerData();
-		refreshInterval = setInterval(refreshLiveInfo, REFRESH_INTERVAL_MS);
+		const timer = setInterval(refreshLiveInfo, REFRESH_INTERVAL_MS);
+		return () => clearInterval(timer);
 	});
-
-	onDestroy(() => clearInterval(refreshInterval));
 </script>
 
 <svelte:head>
@@ -289,7 +280,6 @@
 	</div>
 {:else if server}
 	<div class="rise mt-4 space-y-5">
-		<!-- Hero -->
 		<section class="card relative overflow-hidden">
 			<div class="absolute inset-0">
 				<img
@@ -357,7 +347,7 @@
 								{#if server.modpack_version}<span class="text-ink-3">
 										{server.modpack_version}
 									</span>{/if}
-								<!-- Only web links: a javascript: URL stored in the database would run on click. -->
+								<!-- Web links only: a stored javascript: URL would run on click. -->
 								{#if server.modpack_url && /^https?:\/\//i.test(server.modpack_url)}
 									<a
 										href={server.modpack_url}
@@ -420,22 +410,19 @@
 				aria-label="Server sections"
 			>
 				{#each tabs as tab (tab.route)}
+					{@const active = activeTab === tab.route}
 					<a
 						href={resolve(tab.route, { id: serverId })}
-						class="flex h-10 shrink-0 items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors {activeTab ===
-						tab.route
-							? 'border-accent text-ink'
-							: 'border-transparent text-ink-2 hover:text-ink'}"
-						aria-current={activeTab === tab.route ? 'page' : undefined}
+						class={[
+							'flex h-10 shrink-0 items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors',
+							active ? 'border-accent text-ink' : 'border-transparent text-ink-2 hover:text-ink'
+						]}
+						aria-current={active ? 'page' : undefined}
 						data-sveltekit-reset="false"
 						onpointerenter={() => prefetchTab(tab.route)}
 						onfocus={() => prefetchTab(tab.route)}
 					>
-						<Icon
-							name={tab.icon}
-							size={15}
-							class={activeTab === tab.route ? 'text-accent' : 'text-ink-3'}
-						/>
+						<Icon name={tab.icon} size={15} class={active ? 'text-accent' : 'text-ink-3'} />
 						{tab.label}
 						{#if tab.count}<span class="text-xs font-normal text-ink-3">{tab.count}</span>{/if}
 					</a>
