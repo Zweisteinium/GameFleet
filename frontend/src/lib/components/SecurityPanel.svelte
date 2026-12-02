@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { api } from '$lib/api/ApiService';
@@ -17,16 +18,11 @@
 	let busy = $state(false);
 	let codes = $state<string[] | null>(null);
 
-	function detail(err: unknown, fallback: string): string {
-		const d = (err as { error?: { detail?: unknown } })?.error?.detail;
-		return typeof d === 'string' ? d : fallback;
-	}
-
 	async function load() {
 		try {
 			info = (await api.security.getSecurity()).data;
 		} catch (err) {
-			error = detail(err, 'Could not load the sign-in settings.');
+			error = apiError(err, 'Could not load the sign-in settings.');
 		}
 	}
 
@@ -43,7 +39,7 @@
 			await load();
 		} catch (err) {
 			code = '';
-			error = detail(err, 'Could not create new recovery codes.');
+			error = apiError(err, 'Could not create new recovery codes.');
 		} finally {
 			busy = false;
 		}
@@ -62,7 +58,7 @@
 			await logoutEverywhere();
 			goto(resolve('/login'), { replaceState: true });
 		} catch (err) {
-			error = detail(err, 'Could not end the sessions.');
+			error = apiError(err, 'Could not end the sessions.');
 		}
 	}
 
@@ -72,7 +68,7 @@
 </script>
 
 <section class="card space-y-4 p-6">
-	<h2 class="section-title"><Icon name="lock" size={16} />Sign-in</h2>
+	<h2 class="section-title"><Icon name="lock" size={16} class="text-ink-3" />Sign-in</h2>
 
 	{#if error}
 		<p class="notice tone-bad"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</p>

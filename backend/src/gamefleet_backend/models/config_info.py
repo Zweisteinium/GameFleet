@@ -63,3 +63,15 @@ class FileWritten(BaseModel):
     path: str
     size: int
     restart_needed: bool = True
+
+
+class FileProblem(BaseModel):
+    """A spot the raw editor marks: 1-based line and column. Errors refuse a save, warnings only inform."""
+    line: int
+    column: int = 1
+    message: str
+    severity: Literal["error", "warning"] = "error"
+
+
+class FileCheck(BaseModel):
+    problems: list[FileProblem] = []

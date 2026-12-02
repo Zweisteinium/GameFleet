@@ -10,8 +10,8 @@
 	import KnownUser from '$lib/components/KnownUser.svelte';
 	import RecoveryStep from '$lib/components/RecoveryStep.svelte';
 
-	/** checking → password → enroll → recovery; gone for a link that cannot be used. */
-	type Step = 'checking' | 'gone' | 'password' | 'enroll' | 'recovery';
+	/** checking → password → enroll → recovery; gone for a link that cannot be used, offline to retry. */
+	type Step = 'checking' | 'gone' | 'offline' | 'password' | 'enroll' | 'recovery';
 
 	let step = $state<Step>('checking');
 	let token = '';
@@ -30,30 +30,37 @@
 		const detail = (err as { error?: { detail?: unknown } })?.error?.detail;
 		const code = status(err);
 		if (code && code < 500 && typeof detail === 'string') return detail;
+		if (code && code >= 500) return 'GameFleet could not answer. Try again in a moment.';
 		return code ? fallback : 'Could not reach GameFleet. Try again in a moment.';
 	}
 
-	onMount(async () => {
-		// The token travels after '#', so browsers never send it to a server. Once read, it leaves the
-		// address bar and the history; the link itself stays valid until the account is set up.
-		token = decodeURIComponent(window.location.hash.slice(1));
-		if (!token) {
-			step = 'gone';
-			return;
-		}
+	async function check() {
+		step = 'checking';
+		error = null;
 		try {
 			invite = await getInvite(token);
 			step = 'password';
 		} catch (err) {
 			error = problem(err, 'This invite link cannot be used.');
-			step = 'gone';
+			// Only an answer says the link is bad; without one (network, server down) it may still work.
+			const code = status(err);
+			step = code && code < 500 ? 'gone' : 'offline';
+			return;
 		}
-		// Only now: the router refuses replaceState while the page is still being set up.
+		// The token travels after '#', so browsers never send it to a server. Once the link proved valid it
+		// leaves the address bar and the history; it keeps working until the account is set up. Only now:
+		// the router refuses replaceState while the page is still being set up.
 		try {
 			replaceState(resolve('/invite'), {});
 		} catch {
 			// The address keeps the token; harmless, it only works until the account is set up.
 		}
+	}
+
+	onMount(() => {
+		token = decodeURIComponent(window.location.hash.slice(1));
+		if (!token) step = 'gone';
+		else check();
 	});
 
 	const tooShort = $derived(invite !== null && password.length < invite.password_min_length);
@@ -131,6 +138,12 @@
 <div class="grid min-h-[70vh] place-items-center py-10">
 	{#if step === 'checking'}
 		<p class="text-sm text-ink-2">Checking the invite…</p>
+	{:else if step === 'offline'}
+		<div class="card rise w-full max-w-sm p-6">
+			<AuthHeader title="GameFleet is not reachable" subtitle="Your invite may still be valid" />
+			<p class="text-sm text-ink-2">{error}</p>
+			<button class="btn-primary mt-6 w-full" onclick={check}>Try again</button>
+		</div>
 	{:else if step === 'gone'}
 		<div class="card rise w-full max-w-sm p-6">
 			<AuthHeader title="Invite not valid" subtitle="GameFleet" />
@@ -204,7 +217,7 @@
 			<AuthenticatorSetup {challenge} bind:code disabled={busy} />
 			{@render failure()}
 			<button type="submit" class="btn-primary mt-6 w-full" disabled={busy || code.length < 6}>
-				{busy ? 'Checking…' : 'Confirm'}
+				{busy ? 'Checking…' : 'Confirm and continue'}
 			</button>
 		</form>
 	{:else if step === 'recovery' && done}

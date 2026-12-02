@@ -3,12 +3,16 @@
 		online: number | null | undefined;
 		max: number | null | undefined;
 		compact?: boolean;
+		/** Grey fill: on server cards the status badge is the only coloured element. */
+		neutral?: boolean;
 	}
 
-	let { online, max, compact = false }: Props = $props();
+	let { online, max, compact = false, neutral = false }: Props = $props();
 
 	const ratio = $derived(max && online != null ? Math.min(1, online / max) : 0);
-	const tone = $derived(ratio >= 0.9 ? 'bg-bad' : ratio >= 0.6 ? 'bg-warn' : 'bg-ok');
+	const tone = $derived(
+		neutral ? 'bg-ink-3' : ratio >= 0.9 ? 'bg-bad' : ratio >= 0.6 ? 'bg-warn' : 'bg-ok'
+	);
 </script>
 
 {#if online != null}

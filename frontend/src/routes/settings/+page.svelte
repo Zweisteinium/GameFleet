@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/ApiService';
 	import type { SettingsView } from '$lib/api/Api';
@@ -13,19 +14,13 @@
 	let saved = $state(false);
 	let error = $state<string | null>(null);
 
-	function detail(err: unknown, fallback: string): string {
-		const d = (err as { error?: { detail?: unknown } })?.error?.detail;
-		if (Array.isArray(d)) return d.map((item) => item?.msg ?? String(item)).join('; ');
-		return typeof d === 'string' ? d : fallback;
-	}
-
 	onMount(async () => {
 		if (!loggedIn()) return;
 		try {
 			settings = (await api.getHostSettings()).data;
 			cpuLimit = settings.cpu_limit ?? null;
 		} catch (err) {
-			error = detail(err, 'Could not load the settings.');
+			error = apiError(err, 'Could not load the settings.');
 		}
 	});
 
@@ -48,7 +43,7 @@
 			).data;
 			saved = true;
 		} catch (err) {
-			error = detail(err, 'Could not save the settings.');
+			error = apiError(err, 'Could not save the settings.');
 		} finally {
 			saving = false;
 		}
@@ -67,14 +62,16 @@
 		<p class="card p-6 text-sm text-ink-2">Sign in to change the settings.</p>
 	{:else if !settings}
 		{#if error}
-			<p class="card p-6 text-sm text-bad">{error}</p>
+			<p class="notice tone-bad"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</p>
 		{:else}
 			<div class="py-16"><LoadingSpinner message="Loading settings…" /></div>
 		{/if}
 	{:else}
 		<form class="space-y-6" onsubmit={save}>
 			<section class="card space-y-4 p-6">
-				<h2 class="section-title"><Icon name="folder" size={16} />Servers folder</h2>
+				<h2 class="section-title">
+					<Icon name="folder" size={16} class="text-ink-3" />Servers folder
+				</h2>
 				<div>
 					<label class="label" for="st-dir">Folder on the host</label>
 					<input
@@ -83,7 +80,7 @@
 						bind:value={settings.servers_dir}
 						placeholder="/srv/gameservers"
 					/>
-					<p class="meta mt-1.5">
+					<p class="hint mt-1.5">
 						New servers go to <code class="font-mono">folder/game/name/</code>, e.g.
 						<code class="font-mono"
 							>{settings.servers_dir || '/srv/gameservers'}/minecraft/skyblock/</code
@@ -123,14 +120,16 @@
 						/>
 					</div>
 				</div>
-				<p class="meta">
+				<p class="hint">
 					Owner of the folders GameFleet creates, and the user the game runs as where the image
 					allows it.
 				</p>
 			</section>
 
 			<section class="card space-y-4 p-6">
-				<h2 class="section-title"><Icon name="globe" size={16} />Public address</h2>
+				<h2 class="section-title">
+					<Icon name="globe" size={16} class="text-ink-3" />Public address
+				</h2>
 				<div>
 					<label class="label" for="st-address">Host name players connect to</label>
 					<input
@@ -143,7 +142,9 @@
 			</section>
 
 			<section class="card space-y-4 p-6">
-				<h2 class="section-title"><Icon name="server" size={16} />Defaults for new servers</h2>
+				<h2 class="section-title">
+					<Icon name="server" size={16} class="text-ink-3" />Defaults for new servers
+				</h2>
 				<div class="grid grid-cols-2 gap-3">
 					<div>
 						<label class="label" for="st-memory">Memory (GB)</label>
@@ -198,13 +199,15 @@
 						/>
 					</div>
 				</div>
-				<p class="meta">
+				<p class="hint">
 					The grace period is how long a server may take to save and stop before Docker kills it.
 				</p>
 			</section>
 
 			<div class="flex items-center justify-end gap-3">
-				{#if error}<span class="text-sm text-bad">{error}</span>{/if}
+				{#if error}<span class="notice tone-bad"
+						><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</span
+					>{/if}
 				{#if saved}<span class="meta"><Icon name="check" size={14} />Saved</span>{/if}
 				<button class="btn-primary" type="submit" disabled={saving}
 					>{saving ? 'Saving…' : 'Save'}</button

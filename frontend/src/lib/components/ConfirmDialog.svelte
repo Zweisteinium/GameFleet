@@ -41,7 +41,7 @@
 			</div>
 			<div class="mt-5 flex justify-end gap-2">
 				<button bind:this={cancelButton} class="btn-ghost" onclick={() => answerConfirm(false)}>
-					Cancel
+					{options.cancelLabel ?? 'Cancel'}
 				</button>
 				<button class={danger ? 'btn-danger' : 'btn-primary'} onclick={() => answerConfirm(true)}>
 					{options.confirmLabel ?? 'Confirm'}

@@ -70,12 +70,12 @@
 			class="h-12 w-9 rounded-[5px] {offline ? 'grayscale' : ''}"
 		/>
 		<div class="min-w-0 flex-1">
-			<h3 class="flex items-center gap-2.5 truncate text-sm font-semibold">
-				{server.name}{@render tags()}
+			<h3 class="flex min-w-0 items-center gap-2.5 text-sm font-semibold">
+				<span class="truncate">{server.name}</span>{@render tags()}
 			</h3>
 			<p class="text-ink-2 truncate text-xs">
-				{gameLabel(server.game)}{#if server.modpack_name}
-					· {server.modpack_name}{/if} · <span class="font-mono">{server.address}:{server.port}</span>
+				{gameLabel(server.game)}{server.modpack_name ? ` · ${server.modpack_name}` : ''} ·
+				<span class="font-mono">{server.address}:{server.port}</span>
 			</p>
 		</div>
 		<div class="hidden items-center gap-4 md:flex">
@@ -89,7 +89,12 @@
 			{#if loading}
 				<Skeleton class="h-3.5 w-28" />
 			{:else}
-				<PlayersBar online={liveInfo?.players_online} max={liveInfo?.players_max} compact />
+				<PlayersBar
+					online={liveInfo?.players_online}
+					max={liveInfo?.players_max}
+					compact
+					neutral
+				/>
 			{/if}
 		</div>
 		{#if liveInfo}
@@ -123,8 +128,7 @@
 				</div>
 				<p class="text-ink-2 mb-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 					<span class="truncate"
-						>{gameLabel(server.game)}{#if server.modpack_name}
-							· {server.modpack_name}{/if}</span
+						>{gameLabel(server.game)}{server.modpack_name ? ` · ${server.modpack_name}` : ''}</span
 					>{@render tags()}
 				</p>
 
@@ -134,7 +138,7 @@
 						<Skeleton class="h-1.5 flex-1 rounded-full" />
 					</div>
 				{:else}
-					<PlayersBar online={liveInfo?.players_online} max={liveInfo?.players_max} />
+					<PlayersBar online={liveInfo?.players_online} max={liveInfo?.players_max} neutral />
 				{/if}
 
 				<div class="mt-3 flex flex-wrap gap-x-3 gap-y-1">
@@ -150,7 +154,8 @@
 			</div>
 		</div>
 
-		{#if liveInfo?.error_message && liveInfo.status !== ServerStatus.Starting}
+		<!-- A container stopped on purpose is not an error, as on the server page. -->
+		{#if liveInfo?.error_message && liveInfo.status !== ServerStatus.Starting && (!host || host.state === 'running')}
 			<div class="border-line text-ink-3 flex items-start gap-2 border-t px-4 py-2 text-xs">
 				<Icon name="info" size={14} class="mt-0.5 shrink-0" />
 				<span class="line-clamp-2">{liveInfo.error_message}</span>

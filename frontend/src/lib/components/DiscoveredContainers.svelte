@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { GameServerType, type DiscoveredContainer } from '$lib/api/Api';
 	import { api } from '$lib/api/ApiService';
 	import { GAME_LABELS, gameLabel } from '$lib/games';
@@ -34,8 +35,7 @@
 			await fn();
 			await onChanged();
 		} catch (err) {
-			const detail = (err as { error?: { detail?: string } })?.error?.detail;
-			error = detail ?? 'The request failed.';
+			error = apiError(err, 'The request failed.');
 		} finally {
 			busy = null;
 		}
@@ -152,6 +152,7 @@
 								class="btn-ghost btn-sm"
 								disabled={busy !== null}
 								title="Hide this container from discovery"
+								aria-label="Hide {item.container.name} from discovery"
 								onclick={() =>
 									act(item.container.name, () => api.ignored.ignoreContainer(item.container.name))}
 							>

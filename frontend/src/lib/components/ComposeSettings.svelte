@@ -1,9 +1,13 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
+	import { untrack } from 'svelte';
 	import { api } from '$lib/api/ApiService';
 	import type { ComposeInfo, ComposeSetting, GameServerPublic } from '$lib/api/Api';
 	import { confirmDialog } from '$lib/confirm.svelte';
+	import { loadCompose, peekCompose, rememberCompose } from '$lib/serverFiles';
 	import Icon from './Icon.svelte';
 	import SettingField from './SettingField.svelte';
+	import SettingsSkeleton from './SettingsSkeleton.svelte';
 	import Skeleton from './Skeleton.svelte';
 
 	type Value = string | number | boolean;
@@ -13,14 +17,15 @@
 		running: boolean;
 		playersOnline: number | null;
 		/** `docker compose up -d`; the layout handles port conflicts. */
-		onRecreate: () => Promise<void>;
+		onRecreate: () => Promise<boolean>;
 		/** Told whether the server has a compose file, so the page can arrange the other sections. */
 		onLoaded?: (info: ComposeInfo) => void;
 	}
 
 	let { server, running, playersOnline, onRecreate, onLoaded }: Props = $props();
 
-	let info = $state<ComposeInfo | null>(null);
+	// The last answer shows at once; load() replaces it with a fresh one.
+	let info = $state<ComposeInfo | null>(peekCompose(untrack(() => server.id)) ?? null);
 	let loadError = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let edits = $state<Record<string, Value>>({});
@@ -38,18 +43,16 @@
 		(info?.pending ?? []).map((env) => info?.settings?.find((s) => s.env === env)?.label ?? env)
 	);
 
-	function detail(err: unknown, fallback: string): string {
-		const d = (err as { error?: { detail?: unknown } })?.error?.detail;
-		return typeof d === 'string' ? d : fallback;
-	}
-
-	async function load() {
+	async function load(fresh = false) {
+		// Untracked: the effect that calls this must not rerun because the answer changed `info`.
+		const shown = untrack(() => info);
+		if (shown) onLoaded?.(shown);
 		try {
-			info = (await api.serverId.getCompose(server.id)).data;
+			info = await loadCompose(server.id, fresh);
 			loadError = null;
 			onLoaded?.(info);
 		} catch (err) {
-			loadError = detail(err, 'Could not read the compose file of this server.');
+			loadError = apiError(err, 'Could not read the compose file of this server.');
 		}
 	}
 
@@ -87,9 +90,10 @@
 		error = null;
 		try {
 			info = (await api.serverId.updateComposeSettings(server.id, { values: edits })).data;
+			rememberCompose(server.id, info);
 			edits = {};
 		} catch (err) {
-			error = detail(err, 'Could not save the compose file.');
+			error = apiError(err, 'Could not save the compose file.');
 		} finally {
 			saving = false;
 		}
@@ -113,17 +117,18 @@
 		recreating = true;
 		error = null;
 		try {
-			await onRecreate();
-			await load();
+			if (await onRecreate()) await load(true);
 		} catch (err) {
-			error = detail(err, 'Could not recreate the container.');
+			error = apiError(err, 'Could not recreate the container.');
 		} finally {
 			recreating = false;
 		}
 	}
 
+	// Loads once per server: a refreshed server object with the same id is no reason to read again.
+	const serverId = $derived(server.id);
 	$effect(() => {
-		load();
+		if (serverId) untrack(() => load());
 	});
 </script>
 
@@ -133,7 +138,9 @@
 			<h2 class="section-title">
 				<Icon name="sliders" size={16} class="text-ink-3" />Server settings
 			</h2>
-			{#if info?.file}
+			{#if !info && !loadError}
+				<Skeleton class="mt-2 block h-3 w-72 max-w-full" />
+			{:else if info?.file}
 				<p class="hint mt-1">
 					From the environment of <span class="font-mono">{info.service}</span> in
 					<span class="font-mono">{info.file}</span>{#if usesDotenv}; values it takes from
@@ -177,13 +184,13 @@
 	{/if}
 
 	{#if !info}
-		{#if !loadError}<Skeleton class="h-5 w-64" />{/if}
+		{#if !loadError}<SettingsSkeleton />{/if}
 	{:else if !info.supported}
 		<p class="text-sm text-ink-2">{info.reason}</p>
 	{:else if !info.settings?.length}
 		<p class="hint">GameFleet knows no settings for this image; edit the compose file in Files.</p>
 	{:else}
-		<div class="space-y-5">
+		<div class="rise space-y-5">
 			{#each groups as [group, items] (group)}
 				<div>
 					{#if groups.length > 1}<p class="caption mb-2">{group}</p>{/if}

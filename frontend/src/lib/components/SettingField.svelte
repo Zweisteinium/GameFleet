@@ -42,7 +42,7 @@
 	const numeric = $derived(type === 'int' || type === 'float');
 </script>
 
-<div class="min-w-0 {multiline || motd ? 'sm:col-span-2' : ''}" title={description}>
+<div class="min-w-0 {multiline || motd ? 'sm:col-span-2' : ''}">
 	{#if type === 'bool'}
 		<label class="flex items-start gap-3 py-1 text-sm {disabled ? 'opacity-60' : ''}">
 			<input
@@ -122,9 +122,13 @@
 				{disabled}
 				{placeholder}
 				value={value ?? ''}
-				onchange={(e) => {
+				oninput={(e) => {
+					// As the other field types: the Save bar shows while typing, not after leaving the field.
+					// An emptied or half-typed number ("-") stays text, so it is never saved as 0.
 					const raw = (e.currentTarget as HTMLInputElement).value;
-					onchange(numeric ? Number(raw) : raw);
+					onchange(
+						numeric && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw
+					);
 				}}
 			/>
 		{/if}

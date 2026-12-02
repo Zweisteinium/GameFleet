@@ -182,13 +182,14 @@ function versionTile(info: LiveServerInfo): Tile {
 	return { key: 'version', icon: 'tag', title: 'Version', value: info.version ?? null };
 }
 
+/** The map, with the game mode below it; without a map name the mode takes its place. */
 function mapTile(info: LiveServerInfo): Tile {
 	return {
 		key: 'map',
 		icon: 'map',
-		title: 'Map',
-		value: info.map_name ?? null,
-		subtitle: info.game_mode ?? undefined,
+		title: info.map_name || !info.game_mode ? 'Map' : 'Mode',
+		value: info.map_name ?? info.game_mode ?? null,
+		subtitle: (info.map_name && info.game_mode) || undefined,
 		tone: 'success'
 	};
 }
@@ -251,7 +252,9 @@ export function overviewTiles(info: LiveServerInfo, game: GameServerType): Tile[
 					key: 'mods',
 					icon: 'puzzle',
 					title: 'Mods',
-					value: info.mods ? String(info.mods.length) : 'Vanilla',
+					// Only Forge reports its mods: no list does not mean vanilla (Fabric, Modrinth packs).
+					value: info.mods ? String(info.mods.length) : null,
+					subtitle: info.mods ? undefined : 'not reported',
 					tone: info.mods?.length ? 'accent' : 'neutral'
 				}
 			];

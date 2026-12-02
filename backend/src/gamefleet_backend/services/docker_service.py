@@ -363,15 +363,15 @@ class DockerService:
         return await self._call(lambda c: c.api.get_archive(name, path))
 
     async def stat_file(self, name: str, path: str) -> Optional[dict[str, Any]]:
-        """Docker's stat of a path in the container (name, size, mode, mtime), None when it does not exist."""
+        """Docker's stat of a path in the container (name, size, mode, mtime), None when it does not exist.
+        A HEAD on the archive endpoint answers with the stat header only: no tar of the path is built, which
+        for a world folder would mean packing gigabytes. Works while the container is stopped."""
         def read(c: docker.DockerClient) -> Optional[dict[str, Any]]:
-            try:
-                stream, stat = c.api.get_archive(name, path)
-            except docker.errors.NotFound:
+            response = c.api.head(c.api._url("/containers/{0}/archive", name), params={"path": path})
+            if response.status_code == 404:
                 return None
-            for _ in stream:  # drain, the archive itself is not wanted
-                pass
-            return stat
+            c.api._raise_for_status(response)
+            return docker.utils.utils.decode_json_header(response.headers.get("X-Docker-Container-Path-Stat"))
         return await self._call(read)
 
     @asynccontextmanager

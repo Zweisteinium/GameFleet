@@ -1,16 +1,19 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
+	import { untrack } from 'svelte';
 	import { api } from '$lib/api/ApiService';
 	import type { ConfigInfo, GameServerPublic, SettingValue } from '$lib/api/Api';
 	import { confirmDialog } from '$lib/confirm.svelte';
+	import { loadConfig, peekConfig, rememberConfig } from '$lib/serverFiles';
 	import Icon from './Icon.svelte';
 	import SettingField from './SettingField.svelte';
-	import Skeleton from './Skeleton.svelte';
+	import SettingsSkeleton from './SettingsSkeleton.svelte';
 
 	interface Props {
 		server: GameServerPublic;
 		running: boolean;
 		/** Restart the container after a change; the page owns the power buttons. */
-		onRestart: () => Promise<void>;
+		onRestart: () => Promise<boolean>;
 		/** The compose file owns the main settings: this is the file view, collapsed, for keys compose leaves alone. */
 		advanced?: boolean;
 	}
@@ -18,7 +21,8 @@
 	let { server, running, onRestart, advanced = false }: Props = $props();
 	let open = $state(false);
 
-	let info = $state<ConfigInfo | null>(null);
+	// The last answer shows at once; load() replaces it with a fresh one.
+	let info = $state<ConfigInfo | null>(peekConfig(untrack(() => server.id)) ?? null);
 	let loadError = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	// Edited values by key; only keys in here are sent.
@@ -37,17 +41,12 @@
 		return Object.entries(byGroup);
 	});
 
-	function detail(err: unknown, fallback: string): string {
-		const d = (err as { error?: { detail?: unknown } })?.error?.detail;
-		return typeof d === 'string' ? d : fallback;
-	}
-
 	async function load() {
 		try {
-			info = (await api.serverId.getConfig(server.id)).data;
+			info = await loadConfig(server.id);
 			loadError = null;
 		} catch (err) {
-			loadError = detail(err, 'Could not read the configuration of this server.');
+			loadError = apiError(err, 'Could not read the configuration of this server.');
 		}
 	}
 
@@ -66,10 +65,11 @@
 		try {
 			const result = (await api.serverId.updateSettings(server.id, { values: edits })).data;
 			info = result;
+			rememberConfig(server.id, result);
 			edits = {};
 			restartNeeded = true;
 		} catch (err) {
-			error = detail(err, 'Could not save the settings.');
+			error = apiError(err, 'Could not save the settings.');
 		} finally {
 			saving = false;
 		}
@@ -85,16 +85,20 @@
 		});
 		if (!go) return;
 		restarting = true;
+		error = null;
 		try {
-			await onRestart();
-			restartNeeded = false;
+			if (await onRestart()) restartNeeded = false;
+		} catch (err) {
+			error = apiError(err, 'Could not restart the server.');
 		} finally {
 			restarting = false;
 		}
 	}
 
+	// Loads once per server: a refreshed server object with the same id is no reason to read again.
+	const serverId = $derived(server.id);
 	$effect(() => {
-		load();
+		if (serverId) untrack(() => load());
 	});
 </script>
 
@@ -175,13 +179,13 @@
 			{/if}
 
 			{#if !info}
-				{#if !loadError}<Skeleton class="h-5 w-64" />{/if}
+				{#if !loadError}<SettingsSkeleton fields={6} />{/if}
 			{:else if !info.supported}
 				<p class="text-sm text-ink-2">{info.reason}</p>
 			{:else if settings.length === 0}
 				<p class="hint">This game keeps its settings in files only; edit them under Files.</p>
 			{:else}
-				<div class="space-y-5">
+				<div class="rise space-y-5">
 					{#each groups as [group, items] (group)}
 						<div>
 							{#if groups.length > 1}<p class="caption mb-2">{group}</p>{/if}

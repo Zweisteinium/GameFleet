@@ -30,7 +30,8 @@
 		link.href = url;
 		link.download = `gamefleet-recovery-codes-${username}.txt`;
 		link.click();
-		URL.revokeObjectURL(url);
+		// Revoked a moment later: some browsers start the download only after click() returned.
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	}
 </script>
 
@@ -40,10 +41,10 @@
 	</ul>
 	<div class="mt-4 flex gap-2">
 		<button type="button" class="btn-outline btn-sm" onclick={copy}>
-			<Icon name={copied ? 'check' : 'save'} size={14} />{copied ? 'Copied' : 'Copy'}
+			<Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy'}
 		</button>
 		<button type="button" class="btn-outline btn-sm" onclick={download}>
-			<Icon name="upload" size={14} class="rotate-180" />Download .txt
+			<Icon name="download" size={14} />Download .txt
 		</button>
 	</div>
 </div>

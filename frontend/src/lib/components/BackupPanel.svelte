@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { onDestroy } from 'svelte';
 	import { api } from '$lib/api/ApiService';
 	import { session } from '$lib/auth.svelte';
@@ -31,6 +32,8 @@
 
 	let info = $state<BackupInfo | null>(null);
 	let loadError = $state<string | null>(null);
+	let downloadError = $state<string | null>(null);
+	let submitting = $state(false);
 	let error = $state<string | null>(null);
 	let fileInput = $state<HTMLInputElement>();
 	// A restore waiting for confirmation: an uploaded file or one of the listed backups.
@@ -66,29 +69,26 @@
 			: null
 	);
 
-	function detail(err: unknown, fallback: string): string {
-		const d = (err as { error?: { detail?: unknown } })?.error?.detail;
-		return typeof d === 'string' ? d : fallback;
-	}
-
 	async function load() {
 		try {
 			info = (await api.serverId.getBackups(server.id)).data;
 			loadError = null;
 		} catch (err) {
-			loadError = detail(err, 'Could not read the backups of this server.');
+			loadError = apiError(err, 'Could not read the backups of this server.');
 		}
 		if (info?.job && info.job.finished_at == null) schedulePoll();
 	}
 
 	function schedulePoll() {
 		clearTimeout(poll);
+		if (destroyed) return;
 		poll = setTimeout(pollJob, POLL_MS);
 	}
 
 	async function pollJob() {
 		try {
 			const current = (await api.serverId.getBackupJob(server.id)).data;
+			if (destroyed) return;
 			if (info) info.job = current;
 			if (current && current.finished_at == null) return schedulePoll();
 		} catch {
@@ -156,9 +156,10 @@
 	}
 
 	async function confirmRestore() {
-		if (!pending) return;
+		if (!pending || submitting) return;
 		const source = pending;
 		error = null;
+		submitting = true;
 		try {
 			let started: BackupJob;
 			if (source.file) {
@@ -175,15 +176,16 @@
 			pending = null;
 			track(started);
 		} catch (err) {
-			error = err instanceof Error ? err.message : detail(err, 'Could not start the restore.');
+			error = err instanceof Error ? err.message : apiError(err, 'Could not start the restore.');
 		} finally {
 			uploadProgress = null;
+			submitting = false;
 		}
 	}
 
 	/** Downloads go through a short-lived link token, so the session token never appears in a URL. */
 	async function download(backup: Backup) {
-		error = null;
+		downloadError = null;
 		try {
 			const { token } = (await api.serverId.createDownloadToken(server.id, { path: backup.path })).data;
 			const params = new URLSearchParams({ path: backup.path, dl: token });
@@ -195,7 +197,7 @@
 			link.click();
 			link.remove();
 		} catch (err) {
-			error = detail(err, 'Could not prepare the download.');
+			downloadError = apiError(err, 'Could not prepare the download.');
 		}
 	}
 
@@ -205,7 +207,12 @@
 	$effect(() => {
 		load();
 	});
-	onDestroy(() => clearTimeout(poll));
+	// A poll answer can arrive after the tab was left: it must not schedule the next one.
+	let destroyed = false;
+	onDestroy(() => {
+		destroyed = true;
+		clearTimeout(poll);
+	});
 </script>
 
 <section class="card p-5">
@@ -230,8 +237,10 @@
 		{/if}
 	</div>
 
-	{#if loadError}
-		<p class="notice tone-bad mb-4"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{loadError}</p>
+	{#if loadError || downloadError}
+		<p class="notice tone-bad mb-4">
+			<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{loadError ?? downloadError}
+		</p>
 	{/if}
 
 	{#if !info}
@@ -441,16 +450,20 @@
 				<button
 					class="btn-ghost h-9"
 					onclick={() => (pending = null)}
-					disabled={uploadProgress != null}
+					disabled={submitting}
 				>
 					Cancel
 				</button>
 				<button
 					class="btn-danger h-9"
 					onclick={confirmRestore}
-					disabled={uploadProgress != null || (pending.file != null && !matchConfirmed)}
+					disabled={submitting || (pending.file != null && !matchConfirmed)}
 				>
-					<Icon name="history" size={15} />{uploadProgress != null ? 'Uploading…' : 'Restore'}
+					<Icon name="history" size={15} />{uploadProgress != null
+						? 'Uploading…'
+						: submitting
+							? 'Starting…'
+							: 'Restore'}
 				</button>
 			</div>
 		</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -58,12 +59,6 @@
 	let job = $state<CreateJob | null>(null);
 	let poll: ReturnType<typeof setInterval> | undefined;
 
-	function detail(err: unknown, fallback: string): string {
-		const d = (err as { error?: { detail?: unknown } })?.error?.detail;
-		if (Array.isArray(d)) return d.map((item) => item?.msg ?? String(item)).join('; ');
-		return typeof d === 'string' ? d : fallback;
-	}
-
 	onMount(async () => {
 		if (!loggedIn()) return;
 		try {
@@ -72,7 +67,7 @@
 				api.getHostSettings().then((r) => r.data)
 			]);
 		} catch (err) {
-			loadError = detail(err, 'Could not load the templates from the backend.');
+			loadError = apiError(err, 'Could not load the templates from the backend.');
 		}
 	});
 
@@ -226,7 +221,7 @@
 			stopConflicting = runningHolders.length > 0 && foreignRunning.length === 0;
 			step = 2;
 		} catch (err) {
-			error = detail(err, 'Could not check the server.');
+			error = apiError(err, 'Could not check the server.');
 		} finally {
 			previewing = false;
 		}
@@ -244,11 +239,11 @@
 					if (job.finished_at) clearInterval(poll);
 				} catch (err) {
 					clearInterval(poll);
-					error = detail(err, 'Lost track of the creation.');
+					error = apiError(err, 'Lost track of the creation.');
 				}
 			}, 1500);
 		} catch (err) {
-			error = detail(err, 'Could not create the server.');
+			error = apiError(err, 'Could not create the server.');
 		} finally {
 			creating = false;
 		}
@@ -282,14 +277,16 @@
 
 <div class="mx-auto max-w-3xl pt-6">
 	<a href={resolve('/main')} class="meta mb-3 hover:text-ink"
-		><Icon name="arrow-left" size={14} />Servers</a
+		><Icon name="arrow-left" size={14} />All servers</a
 	>
 	<h1 class="mb-1 text-2xl font-semibold">New server</h1>
 
 	{#if !loggedIn()}
 		<p class="card mt-6 p-6 text-sm text-ink-2">Sign in to create servers.</p>
 	{:else if loadError}
-		<p class="card mt-6 p-6 text-sm text-bad">{loadError}</p>
+		<p class="notice tone-bad mt-6">
+			<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{loadError}
+		</p>
 	{:else if !settings}
 		<div class="py-16"><LoadingSpinner message="Loading templates…" /></div>
 	{:else}
@@ -371,7 +368,7 @@
 							placeholder="skyblock"
 							required
 						/>
-						<p class="meta mt-1 font-mono">
+						<p class="hint mt-1 font-mono break-all">
 							{settings.servers_dir ?? '…'}/{template.folder}/{slug || 'name'}/
 						</p>
 					</div>
@@ -383,6 +380,7 @@
 							<label class="flex h-10 items-center gap-2 text-sm">
 								<input
 									type="checkbox"
+									class="h-4 w-4 shrink-0 accent-accent"
 									checked={current(variable.env) === 'true'}
 									onchange={(e) => setValue(variable, e.currentTarget.checked ? 'true' : 'false')}
 								/>
@@ -479,7 +477,7 @@
 								{/if}
 							{/if}
 						{/if}
-						{#if variable.help}<p class="meta mt-1">{variable.help}</p>{/if}
+						{#if variable.help}<p class="hint mt-1">{variable.help}</p>{/if}
 					</div>
 				{/snippet}
 
@@ -509,7 +507,7 @@
 										<option value={item.tag}>{item.label} ({template.image}:{item.tag})</option>
 									{/each}
 								</select>
-								<p class="meta mt-1">{template.tags.find((t) => t.tag === tag)?.hint ?? ''}</p>
+								<p class="hint mt-1">{template.tags.find((t) => t.tag === tag)?.hint ?? ''}</p>
 							</div>
 							<div>
 								<label class="label" for="cr-port">Game port</label>
@@ -521,14 +519,14 @@
 									max="65535"
 									bind:value={port}
 								/>
-								<p class="meta mt-1">
+								<p class="hint mt-1">
 									Servers of one game share {gamePort} by default; only one of them runs at a time.
 								</p>
 							</div>
 							{#each advanced as variable (variable.env)}{@render field(variable)}{/each}
 						</div>
 					{:else}
-						<p class="meta mt-1">
+						<p class="hint mt-1">
 							Image {template.image}:{tag}, port {port}{advanced.length
 								? `, ${advanced.length} more settings`
 								: ''}
@@ -538,7 +536,7 @@
 
 				{#if template.eula}
 					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" bind:checked={eula} />
+						<input type="checkbox" class="h-4 w-4 shrink-0 accent-accent" bind:checked={eula} />
 						<span
 							>{template.eula.label}
 							(<a
@@ -551,7 +549,9 @@
 					</label>
 				{/if}
 
-				{#if error}<p class="text-sm text-bad">{error}</p>{/if}
+				{#if error}<p class="notice tone-bad">
+						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
+					</p>{/if}
 				<div class="flex justify-between">
 					<button type="button" class="btn-ghost" onclick={() => (step = 0)}>Back</button>
 					<button class="btn-primary" type="submit" disabled={missing || previewing}>
@@ -595,23 +595,35 @@
 
 				<div class="space-y-2">
 					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" bind:checked={startNow} />Start it right away
+						<input
+							type="checkbox"
+							class="h-4 w-4 shrink-0 accent-accent"
+							bind:checked={startNow}
+						/>Start it right away
 					</label>
 					{#if startNow && runningHolders.length}
 						{#if foreignRunning.length}
-							<p class="meta pl-6">
+							<p class="hint pl-6">
 								{foreignRunning.map((h) => h.container_name).join(', ')} is not a GameFleet server, so
 								the new server will be created stopped. Choose another port to run both.
 							</p>
 						{:else}
 							<label class="flex items-center gap-2 pl-6 text-sm">
-								<input type="checkbox" bind:checked={stopConflicting} />
+								<input
+									type="checkbox"
+									class="h-4 w-4 shrink-0 accent-accent"
+									bind:checked={stopConflicting}
+								/>
 								Stop {runningHolders.map((h) => h.server_name ?? h.container_name).join(', ')} first
 							</label>
 						{/if}
 					{/if}
 					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" bind:checked={isPublic} />Show it to visitors without a login
+						<input
+							type="checkbox"
+							class="h-4 w-4 shrink-0 accent-accent"
+							bind:checked={isPublic}
+						/>Show on the public dashboard
 					</label>
 				</div>
 
@@ -626,7 +638,9 @@
 						{#each preview.problems as problem (problem)}<li>{problem}</li>{/each}
 					</ul>
 				{/if}
-				{#if error}<p class="text-sm text-bad">{error}</p>{/if}
+				{#if error}<p class="notice tone-bad">
+						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
+					</p>{/if}
 
 				<div class="flex justify-between">
 					<button class="btn-ghost" onclick={() => (step = 1)}>Back</button>
@@ -643,7 +657,7 @@
 			<div class="card mt-6 space-y-5 p-6">
 				<div>
 					<h2 class="text-lg font-semibold">{job.name}</h2>
-					<p class="meta font-mono">{job.folder}</p>
+					<p class="hint font-mono break-all">{job.folder}</p>
 				</div>
 				<ol class="space-y-2">
 					{#each PHASES as [phase, label] (phase)}
@@ -679,7 +693,7 @@
 					{/each}
 				</ol>
 
-				{#if job.phase === 'waiting' && job.ready_hint}<p class="meta">{job.ready_hint}</p>{/if}
+				{#if job.phase === 'waiting' && job.ready_hint}<p class="hint">{job.ready_hint}</p>{/if}
 				{#if job.log?.length}
 					<pre
 						class="max-h-72 overflow-auto rounded-[var(--radius-control)] bg-surface-2 p-4 font-mono text-xs">{job.log.join(
@@ -696,7 +710,9 @@
 						{job.error}
 					</p>
 				{/if}
-				{#if error}<p class="text-sm text-bad">{error}</p>{/if}
+				{#if error}<p class="notice tone-bad">
+						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
+					</p>{/if}
 
 				<div class="flex justify-end gap-2">
 					<a href={resolve('/main')} class="btn-ghost">Back to servers</a>
@@ -705,7 +721,7 @@
 							class="btn-primary"
 							onclick={() => goto(resolve('/server/[id]', { id: job!.server_id! }))}
 						>
-							{job.finished_at ? 'Open server' : 'Open server page'}
+							Open server
 						</button>
 					{/if}
 				</div>

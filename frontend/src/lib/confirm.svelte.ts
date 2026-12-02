@@ -8,6 +8,8 @@ export interface ConfirmOptions {
 	/** Extra line in muted text, for consequences and side notes. */
 	note?: string;
 	confirmLabel?: string;
+	/** For a second question whose "no" still goes on (keep instead of delete); Escape answers it too. */
+	cancelLabel?: string;
 	/** "danger" for actions that remove something or disconnect players. */
 	tone?: 'primary' | 'danger';
 }

@@ -15,7 +15,7 @@ from gamefleet_backend.auth import current_user, download_user, is_admin
 from gamefleet_backend.db.models.game_server import GameServer, GameServerPublic
 from gamefleet_backend.dependencies import get_docker_discovery_service, get_game_server_service
 from gamefleet_backend.models.compose_info import ComposeFile, ComposeFileUpdate, ComposeInfo, ComposeUpdate
-from gamefleet_backend.models.config_info import ConfigInfo, FileContent, FileUpdate, FileWritten, SettingsUpdate
+from gamefleet_backend.models.config_info import ConfigInfo, FileCheck, FileContent, FileUpdate, FileWritten, SettingsUpdate
 from gamefleet_backend.models.container_info import HostStats
 from gamefleet_backend.models.game_server_type import GAME_CATALOG, GameServerType, QueryProtocol
 from gamefleet_backend.models.server_info import LiveServerInfo
@@ -556,6 +556,17 @@ async def get_config_file(server_id: str, path: str = Query(...),
         raise _config_error(exc)
 
 
+@router.post('/{server_id}/config/file/check', response_model=FileCheck, operation_id="checkConfigFile", dependencies=LOGIN)
+async def check_config_file(server_id: str, body: FileUpdate,
+                            service: GameServerService = Depends(get_game_server_service)):
+    """Problems in an edited file (line and column), as the raw editor marks them; nothing is written."""
+    server = await _docker_server(server_id, service)
+    try:
+        return config_service.check(server, body.path, body.content)
+    except ConfigError as exc:
+        raise _config_error(exc)
+
+
 @router.put('/{server_id}/config/file', response_model=FileWritten, operation_id="updateConfigFile", dependencies=LOGIN)
 async def update_config_file(server_id: str, body: FileUpdate,
                              service: GameServerService = Depends(get_game_server_service)):
@@ -600,6 +611,18 @@ async def get_compose_file(server_id: str, service: GameServerService = Depends(
     server = await _docker_server(server_id, service)
     try:
         return await compose_service.read_file(server)
+    except (ConfigError, DockerUnavailable, docker.errors.DockerException) as exc:
+        raise _config_error(exc)
+
+
+@router.post('/{server_id}/compose/file/check', response_model=FileCheck, operation_id="checkComposeFile",
+             dependencies=LOGIN)
+async def check_compose_file(server_id: str, body: ComposeFileUpdate,
+                             service: GameServerService = Depends(get_game_server_service)):
+    """YAML problems of an edited compose file (line and column); `docker compose config` runs on save."""
+    server = await _docker_server(server_id, service)
+    try:
+        return await compose_service.check_file(server, body.content)
     except (ConfigError, DockerUnavailable, docker.errors.DockerException) as exc:
         raise _config_error(exc)
 

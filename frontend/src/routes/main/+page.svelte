@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { api } from '$lib/api/ApiService';
@@ -26,6 +27,8 @@
 		view: 'grid'
 	};
 
+	let loadError = $state<string | null>(null);
+	let importError = $state<string | null>(null);
 	let gameServers = $state<GameServerPublic[]>([]);
 	let loading = $state(true);
 	let refreshing = $state(false);
@@ -74,7 +77,8 @@
 			const info = serverLiveInfo[server.id];
 			if (toolbar.games.length && !toolbar.games.includes(server.game)) return false;
 			if (toolbar.status === 'online' && info?.status !== ServerStatus.Online) return false;
-			if (toolbar.status === 'offline' && info?.status === ServerStatus.Online) return false;
+			// Same meaning as the Offline count above: starting or not yet checked is neither.
+			if (toolbar.status === 'offline' && info?.status !== ServerStatus.Offline) return false;
 			if (!query) return true;
 			return [
 				server.name,
@@ -114,8 +118,10 @@
 	async function loadServers() {
 		try {
 			gameServers = (await api.getServers()).data;
-		} catch (error) {
-			console.error('Failed to fetch servers:', error);
+			loadError = null;
+		} catch (err) {
+			// Kept apart from "no servers": an empty dashboard would suggest the servers are gone.
+			loadError = apiError(err, 'The servers could not be loaded. Check that the backend is running.');
 		}
 	}
 
@@ -135,11 +141,12 @@
 
 	async function importFromDocker() {
 		importing = true;
+		importError = null;
 		try {
 			await api.importAll.importAllContainers();
 			await onDiscoveryChanged();
-		} catch (error) {
-			console.error('Docker import failed:', error);
+		} catch (err) {
+			importError = apiError(err, 'Could not import the containers.');
 		} finally {
 			importing = false;
 		}
@@ -219,6 +226,7 @@
 						class="btn-outline"
 						onclick={importFromDocker}
 						disabled={importing}
+						aria-label="Import from Docker ({importable.length})"
 						title="Import the running game-server containers found on this host: {importable
 							.map((item) => item.container.name)
 							.join(', ')}"
@@ -237,9 +245,22 @@
 		</div>
 	</div>
 
+	{#if importError}
+		<p class="notice tone-bad"><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{importError}</p>
+	{/if}
+
 	{#if loading}
 		<div class="py-24">
 			<LoadingSpinner size="lg" message="Loading servers…" />
+		</div>
+	{:else if loadError && gameServers.length === 0}
+		<div class="card mx-auto max-w-md px-8 py-14 text-center">
+			<Icon name="alert" size={26} class="text-bad mx-auto mb-4" />
+			<h2 class="text-lg font-semibold">Something went wrong</h2>
+			<p class="text-ink-2 mx-auto mt-2 mb-6 max-w-sm text-sm">{loadError}</p>
+			<button class="btn-primary" onclick={onDiscoveryChanged}>
+				<Icon name="refresh" size={15} />Try again
+			</button>
 		</div>
 	{:else if gameServers.length === 0 && discovered.length === 0}
 		<div class="card mx-auto max-w-md px-8 py-14 text-center">
@@ -280,7 +301,11 @@
 
 		<Toolbar bind:state={toolbar} {availableGames} resultCount={visibleServers.length} />
 
-		{#if visibleServers.length === 0}
+		{#if gameServers.length === 0}
+			<div class="text-ink-2 py-16 text-center text-sm">
+				No servers yet: import one of the containers above, or add a server.
+			</div>
+		{:else if visibleServers.length === 0}
 			<div class="text-ink-2 py-16 text-center text-sm">No servers match the current filters.</div>
 		{:else if toolbar.view === 'list'}
 			<div class="space-y-2">

@@ -106,13 +106,7 @@
 							</dd>
 						</div>
 					{/if}
-					{#if liveInfo.game_mode && liveInfo.map_name}
-						<div>
-							<dt class="label">Game mode</dt>
-							<dd class="text-sm font-medium">{liveInfo.game_mode}</dd>
-						</div>
-					{/if}
-					{#if !liveInfo.description && !(liveInfo.game_mode && liveInfo.map_name)}
+					{#if !liveInfo.description}
 						<p class="text-sm text-ink-3">
 							{caps?.description
 								? `This server does not publish ${isMinecraft(server.game) ? 'a MOTD' : 'a description'}.`

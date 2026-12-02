@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import type { GameServerPublic, HostStats } from '$lib/api/Api';
 	import { formatBytes, formatUptime, hostStateLabel, hostTone, toneClass } from '$lib/gameinfo';
 	import Icon from './Icon.svelte';
@@ -10,7 +11,7 @@
 	interface Props {
 		server: GameServerPublic;
 		stats?: HostStats;
-		onPower: (action: PowerAction) => Promise<void>;
+		onPower: (action: PowerAction) => Promise<boolean>;
 	}
 
 	let { server, stats, onPower }: Props = $props();
@@ -27,6 +28,10 @@
 	};
 
 	const running = $derived(stats?.state === 'running');
+	// A crash loop (restarting) or a paused container must be stoppable too, not only startable.
+	const stoppable = $derived(
+		stats != null && ['running', 'restarting', 'paused'].includes(stats.state)
+	);
 	const cpuRatio = $derived(stats?.cpu_share != null ? Math.min(1, stats.cpu_share / 100) : 0);
 	const count = (n: number) => (n % 1 ? n.toFixed(1) : String(n));
 	// Docker counts CPUs in threads. The share is relative to what the container may use: its limit, else the host.
@@ -115,10 +120,7 @@
 		try {
 			await onPower(action);
 		} catch (err) {
-			const detail = (err as { error?: { detail?: string | { message?: string } } })?.error?.detail;
-			error =
-				(typeof detail === 'string' ? detail : detail?.message) ??
-				`Could not ${action} the container.`;
+			error = apiError(err, `Could not ${action} the container.`);
 		} finally {
 			busy = null;
 		}
@@ -166,7 +168,7 @@
 				<Skeleton class="h-7 w-20 rounded-full" />
 			{/if}
 			{#if stats && stats.state !== 'missing'}
-				{#if running}
+				{#if stoppable}
 					<button
 						class="btn-outline btn-sm"
 						onclick={() => run('restart')}

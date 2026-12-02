@@ -679,6 +679,15 @@ export interface FactorioServerInfo {
 	seed?: string | null;
 }
 
+/** FileCheck */
+export interface FileCheck {
+	/**
+	 * Problems
+	 * @default []
+	 */
+	problems?: FileProblem[];
+}
+
 /** FileContent */
 export interface FileContent {
 	/** Path */
@@ -687,6 +696,27 @@ export interface FileContent {
 	content: string;
 	/** Size */
 	size: number;
+}
+
+/**
+ * FileProblem
+ * A spot the raw editor marks: 1-based line and column. Errors refuse a save, warnings only inform.
+ */
+export interface FileProblem {
+	/** Line */
+	line: number;
+	/**
+	 * Column
+	 * @default 1
+	 */
+	column?: number;
+	/** Message */
+	message: string;
+	/**
+	 * Severity
+	 * @default "error"
+	 */
+	severity?: 'error' | 'warning';
 }
 
 /** FileUpdate */
@@ -2596,6 +2626,26 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			}),
 
 		/**
+		 * @description Problems in an edited file (line and column), as the raw editor marks them; nothing is written.
+		 *
+		 * @tags servers
+		 * @name CheckConfigFile
+		 * @summary Check Config File
+		 * @request POST:/api/servers/{server_id}/config/file/check
+		 * @secure
+		 */
+		checkConfigFile: (serverId: string, data: FileUpdate, params: RequestParams = {}) =>
+			this.request<FileCheck, HTTPValidationError>({
+				path: `/api/servers/${serverId}/config/file/check`,
+				method: 'POST',
+				body: data,
+				secure: true,
+				type: ContentType.Json,
+				format: 'json',
+				...params
+			}),
+
+		/**
 		 * @description The settings kept in the environment of the server's compose service, and which ones are not applied yet.
 		 *
 		 * @tags servers
@@ -2664,6 +2714,26 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
 			this.request<ComposeFile, HTTPValidationError>({
 				path: `/api/servers/${serverId}/compose/file`,
 				method: 'PUT',
+				body: data,
+				secure: true,
+				type: ContentType.Json,
+				format: 'json',
+				...params
+			}),
+
+		/**
+		 * @description YAML problems of an edited compose file (line and column); `docker compose config` runs on save.
+		 *
+		 * @tags servers
+		 * @name CheckComposeFile
+		 * @summary Check Compose File
+		 * @request POST:/api/servers/{server_id}/compose/file/check
+		 * @secure
+		 */
+		checkComposeFile: (serverId: string, data: ComposeFileUpdate, params: RequestParams = {}) =>
+			this.request<FileCheck, HTTPValidationError>({
+				path: `/api/servers/${serverId}/compose/file/check`,
+				method: 'POST',
 				body: data,
 				secure: true,
 				type: ContentType.Json,

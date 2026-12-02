@@ -28,8 +28,9 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from gamefleet_backend.db.models.game_server import GameServer
 from gamefleet_backend.models.compose_info import ComposeFile, ComposeInfo, ComposeSetting
-from gamefleet_backend.models.config_info import SettingScalar, SettingSpec
+from gamefleet_backend.models.config_info import FileCheck, SettingScalar, SettingSpec
 from gamefleet_backend.models.game_server_type import GameServerType
+from gamefleet_backend.services import file_check
 from gamefleet_backend.services.config_service import LAYOUTS, ConfigError, config_service
 from gamefleet_backend.services.docker_service import docker_service
 from gamefleet_backend.services.template_service import templates
@@ -589,12 +590,16 @@ class ComposeService:
             project, _ = await self.project(server)
 
             def check(_old: str, new: str) -> None:
-                try:
-                    yaml.safe_load(new)
-                except yaml.YAMLError as exc:
-                    raise ComposeError(f"Not valid YAML: {exc}")
+                error = file_check.first_error(file_check.check("yaml", new, project.service))
+                if error:
+                    raise ComposeError(f"Not saved. {error}")
             await self._replace(project, lambda _text: content, check)
         return await self.read_file(server)
+
+    async def check_file(self, server: GameServer, content: str) -> FileCheck:
+        """Problems of an edited compose file, as the editor marks them; the save runs `compose config` too."""
+        project, _ = await self.project(server)
+        return FileCheck(problems=file_check.check("yaml", content, project.service))
 
     async def _replace(self, project: Project, change, check) -> None:
         """Write the changed file next to the old one, let compose validate it, keep a backup, swap it in."""

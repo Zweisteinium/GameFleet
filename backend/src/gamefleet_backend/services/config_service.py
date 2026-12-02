@@ -6,6 +6,7 @@ paths from that list, never arbitrary ones. Files are read and written through D
 it works while the server is stopped; a write lands next to the file as `<name>.gamefleet-tmp` and is moved
 into place by a short shell with the previous owner and mode, so the game's user keeps its file.
 """
+import asyncio
 import io
 import json
 import logging
@@ -20,9 +21,10 @@ import docker.errors
 
 from gamefleet_backend.db.models.game_server import GameServer
 from gamefleet_backend.models.config_info import (
-    ConfigFile, ConfigInfo, FileContent, FileWritten, SettingScalar, SettingSpec, SettingValue,
+    ConfigFile, ConfigInfo, FileCheck, FileContent, FileWritten, SettingScalar, SettingSpec, SettingValue,
 )
 from gamefleet_backend.models.game_server_type import GameServerType
+from gamefleet_backend.services import file_check
 from gamefleet_backend.services.docker_service import docker_service
 
 log = logging.getLogger(__name__)
@@ -375,7 +377,8 @@ def _from_json(spec: SettingSpec, raw: Any) -> SettingScalar:
 
 _STAT = 'stat -c "%u:%g %a" "$F" 2>/dev/null || stat -c "%u:%g %a" "$(dirname "$F")"'
 _MOVE = 'mv -f "$F.gamefleet-tmp" "$F"'
-_EXISTS = 'for f in $F; do [ -f "$f" ] && echo "$f"; done; exit 0'
+# Type bits of the mode in Docker's stat (Go's fs.ModeType): directory, symlink, pipe, socket, device, ...
+_NOT_REGULAR = (1 << 31) | (1 << 27) | (1 << 26) | (1 << 25) | (1 << 24) | (1 << 21) | (1 << 19)
 
 
 @dataclass
@@ -425,18 +428,15 @@ class ConfigService:
                           edit_when_stopped=target.layout.edit_when_stopped or None)
 
     async def _existing_files(self, target: Target) -> list[ConfigFile]:
+        """The listed paths that are regular files: one stat each, no shell, so no helper container either."""
         allowed = target.allowed
         try:
-            async with docker_service.container_shell(target.server.container_name) as run:
-                output = await run(_EXISTS, F="\n".join(allowed))
-        except (RuntimeError, docker.errors.DockerException) as exc:
-            raise ConfigError(f"Could not list the config files: {exc}")
-        files = []
-        for path in output.splitlines():
-            if path in allowed:
-                stat = await docker_service.stat_file(target.server.container_name, path)
-                files.append(ConfigFile(path=path, label=allowed[path], size=int((stat or {}).get("size") or 0)))
-        return files
+            stats = await asyncio.gather(*(docker_service.stat_file(target.server.container_name, p) for p in allowed))
+        except docker.errors.DockerException as exc:
+            raise ConfigError(f"Could not list the config files: {getattr(exc, 'explanation', None) or exc}")
+        return [ConfigFile(path=path, label=label, size=int(stat.get("size") or 0))
+                for (path, label), stat in zip(allowed.items(), stats)
+                if stat and not int(stat.get("mode") or 0) & _NOT_REGULAR]
 
     async def _settings(self, target: Target, text: str) -> list[SettingValue]:
         layout = target.layout
@@ -509,6 +509,12 @@ class ConfigService:
         info.restart_needed = True
         return info
 
+    def check(self, server: GameServer, path: str, content: str) -> FileCheck:
+        target = self.target(server)
+        if path not in target.allowed:
+            raise ConfigError("Not an editable file of this server.")
+        return FileCheck(problems=file_check.check(file_check.kind_of(path), content))
+
     async def read(self, server: GameServer, path: str) -> FileContent:
         target = self.target(server)
         if path not in target.allowed:
@@ -530,12 +536,10 @@ class ConfigService:
             raise ConfigError("Not an editable file of this server.")
         if len(content.encode()) > MAX_FILE:
             raise ConfigError("The content is larger than 1 MiB.")
+        error = file_check.first_error(file_check.check(file_check.kind_of(path), content))
+        if error:
+            raise ConfigError(f"Not saved. {error}")
         await self._check_stopped(target)
-        if path.endswith(".json"):
-            try:
-                json.loads(content)
-            except ValueError as exc:
-                raise ConfigError(f"Not valid JSON: {exc}")
         await self._write_text(server.container_name, path, content)
         return FileWritten(path=path, size=len(content.encode()))
 

@@ -37,7 +37,7 @@
 			<nav class="flex items-center gap-1">
 				<a
 					href={resolve('/main')}
-					class="btn-ghost h-8 px-2.5 text-sm"
+					class="btn-ghost aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink h-8 px-2.5 text-sm"
 					aria-current={page.url.pathname.startsWith('/main') ? 'page' : undefined}
 				>
 					Servers
@@ -45,7 +45,7 @@
 				{#if loggedIn()}
 					<a
 						href={resolve('/settings')}
-						class="btn-ghost h-9 px-3 text-sm"
+						class="btn-ghost aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink h-8 px-2.5 text-sm"
 						aria-current={page.url.pathname.startsWith('/settings') ? 'page' : undefined}
 					>
 						<Icon name="settings" size={15} class="text-ink-3" />

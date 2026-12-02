@@ -23,6 +23,11 @@
 	--bad: #d2403e;
 	--shadow-card: 0 1px 2px rgb(22 25 30 / 0.05);
 	--shadow-pop: 0 12px 32px -12px rgb(22 25 30 / 0.3);
+	--code-key: #1f5fae;
+	--code-str: #2b7a3d;
+	--code-num: #a85a0c;
+	--code-lit: #8a3fae;
+	--code-var: #b0336b;
 }
 
 [data-theme='dark'] {
@@ -44,6 +49,11 @@
 	--bad: #e5625f;
 	--shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
 	--shadow-pop: 0 16px 40px -16px rgb(0 0 0 / 0.7);
+	--code-key: #7fb2f0;
+	--code-str: #93cf86;
+	--code-num: #eda866;
+	--code-lit: #c79bec;
+	--code-var: #f28cb9;
 }
 
 @theme inline {
@@ -269,4 +279,62 @@
 	white-space: pre-wrap;
 	word-break: break-word;
 	line-height: 1.5;
+}
+
+/* Raw file editor: a transparent textarea over a highlighted copy of its text (CodeEditor.svelte). Both
+   layers must share every metric that moves a glyph, so they share this one class. */
+.code-layer {
+	margin: 0;
+	padding: 8px 12px;
+	font-family: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+	font-size: 12.5px;
+	line-height: 20px;
+	font-variant-ligatures: none;
+	tab-size: 4;
+	white-space: pre;
+	overflow-wrap: normal;
+	word-break: normal;
+	letter-spacing: 0;
+}
+.tk-key {
+	color: var(--code-key);
+}
+.tk-sec {
+	color: var(--code-key);
+	font-weight: 600;
+}
+.tk-str {
+	color: var(--code-str);
+}
+.tk-num {
+	color: var(--code-num);
+}
+.tk-lit {
+	color: var(--code-lit);
+}
+.tk-tag {
+	color: var(--code-num);
+}
+.tk-var {
+	color: var(--code-var);
+	background: color-mix(in oklab, var(--code-var) 10%, transparent);
+	border-radius: 3px;
+}
+.tk-com {
+	color: var(--ink-3);
+	font-style: italic;
+}
+.tk-punct {
+	color: var(--ink-3);
+}
+.tk-mark {
+	text-decoration: wavy underline;
+	text-decoration-skip-ink: none;
+	text-underline-offset: 3px;
+}
+.tk-mark-error {
+	text-decoration-color: var(--bad);
+}
+.tk-mark-warning {
+	text-decoration-color: var(--warn);
 }

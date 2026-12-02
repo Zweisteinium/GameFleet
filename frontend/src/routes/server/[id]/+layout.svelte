@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -7,6 +8,7 @@
 	import type { GameServerPublic, HostStats, PowerConflictDetail } from '$lib/api/Api';
 	import { gameArtUrl, gameLabel } from '$lib/games';
 	import { setServerPage } from '$lib/serverPage.svelte';
+	import { prefetchServerFiles } from '$lib/serverFiles';
 	import {
 		live,
 		restoreLive,
@@ -34,6 +36,7 @@
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let editing = $state(false);
+	let deleting = $state(false);
 	let refreshInterval: ReturnType<typeof setInterval>;
 
 	const serverId = page.params.id ?? '';
@@ -88,6 +91,12 @@
 	});
 	const activeTab = $derived(page.route.id);
 
+	// Settings and Files read the compose file and the settings file: start that on hover, not on click.
+	function prefetchTab(route: TabRoute) {
+		if (route === '/server/[id]/settings' || route === '/server/[id]/files')
+			prefetchServerFiles(serverId);
+	}
+
 	async function fetchServerData() {
 		if (!serverId) {
 			error = 'Server ID is required';
@@ -111,9 +120,14 @@
 		await Promise.all([refreshServer(serverId), isLocal ? refreshHostStats(serverId) : null]);
 	}
 
-	/** Run a container action; a 409 with GameFleet servers holding the port offers to stop those first. */
-	async function withPortCheck(run: (stopConflicting: boolean) => Promise<HostStats>) {
-		if (!server) return;
+	/**
+	 * Run a container action; a 409 with GameFleet servers holding the port offers to stop those first.
+	 * False when the user declined that, so callers do not report an action that never ran.
+	 */
+	async function withPortCheck(
+		run: (stopConflicting: boolean) => Promise<HostStats>
+	): Promise<boolean> {
+		if (!server) return false;
 		try {
 			live.host[server.id] = await run(false);
 		} catch (err) {
@@ -129,11 +143,12 @@
 				confirmLabel: 'Stop and start',
 				tone: 'danger'
 			});
-			if (!stopOthers) return;
+			if (!stopOthers) return false;
 			live.host[server.id] = await run(true);
 			for (const holder of holders) if (holder.server_id) refreshServer(holder.server_id);
 		}
 		settle();
+		return true;
 	}
 
 	function power(action: 'start' | 'stop' | 'restart') {
@@ -169,18 +184,22 @@
 			removeContainer = await confirmDialog({
 				title: 'Remove the container too?',
 				message: `Stop and delete the container "${server.container_name}" as well? Its data folder and volumes stay on the host.`,
-				note: 'Keep it to remove the server from GameFleet only.',
+				note: 'Keeping it removes the server from GameFleet only; the container keeps running as it is and is no longer offered for import.',
 				confirmLabel: 'Delete container',
+				cancelLabel: 'Keep container',
 				tone: 'danger'
 			});
 		}
+		deleting = true;
+		error = null;
 		try {
 			await api.serverId.deleteServer(server.id, { remove_container: removeContainer });
 			forgetServer(server.id);
 			goto(resolve('/main'));
 		} catch (err) {
-			console.error('Failed to delete server:', err);
-			error = 'Failed to delete server';
+			error = apiError(err, 'Could not remove the server.');
+		} finally {
+			deleting = false;
 		}
 	}
 
@@ -242,7 +261,7 @@
 		<Icon name="alert" size={24} class="mx-auto mb-4 text-bad" />
 		<h2 class="text-lg font-semibold">Something went wrong</h2>
 		<p class="mt-1 mb-6 text-sm text-ink-2">{error}</p>
-		<a href={resolve('/main')} class="btn-primary">Back to dashboard</a>
+		<a href={resolve('/main')} class="btn-primary">Back to servers</a>
 	</div>
 {:else if server}
 	<div class="rise mt-4 space-y-5">
@@ -353,8 +372,8 @@
 							<button class="btn-outline" onclick={() => (editing = true)}
 								><Icon name="pencil" size={15} />Edit</button
 							>
-							<button class="btn-danger" onclick={deleteServer}
-								><Icon name="trash" size={15} />Remove</button
+							<button class="btn-danger" onclick={deleteServer} disabled={deleting}
+								><Icon name="trash" size={15} />{deleting ? 'Removing…' : 'Remove'}</button
 							>
 						{/if}
 					</div>
@@ -384,6 +403,8 @@
 							: 'border-transparent text-ink-2 hover:text-ink'}"
 						aria-current={activeTab === tab.route ? 'page' : undefined}
 						data-sveltekit-noscroll
+						onpointerenter={() => prefetchTab(tab.route)}
+						onfocus={() => prefetchTab(tab.route)}
 					>
 						<Icon
 							name={tab.icon}

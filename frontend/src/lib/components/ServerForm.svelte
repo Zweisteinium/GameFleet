@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { apiError } from '$lib/errors';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/ApiService';
 	import {
@@ -78,8 +79,10 @@
 				: await api.postServer(payload);
 			onSaved(response.data);
 		} catch (err) {
-			console.error('Failed to save server:', err);
-			error = 'Could not save the server. Check the values and that the backend is reachable.';
+			error = apiError(
+				err,
+				'Could not save the server. Check the values and that the backend is reachable.'
+			);
 		} finally {
 			saving = false;
 		}
