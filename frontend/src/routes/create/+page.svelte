@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { api } from '$lib/api/ApiService';
+	import { api } from '#lib/api/ApiService.ts';
 	import type {
 		CreateJob,
 		CreatePreview,
@@ -12,11 +12,11 @@
 		SettingsView,
 		Template,
 		TemplateVariable
-	} from '$lib/api/Api';
-	import { loggedIn } from '$lib/auth.svelte';
-	import GameArt from '$lib/components/GameArt.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import LoadingSpinner from '$lib/components/LoadingSpinner.svelte';
+	} from '#lib/api/Api.ts';
+	import { loggedIn } from '#lib/auth.svelte.ts';
+	import GameArt from '#lib/components/GameArt.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import LoadingSpinner from '#lib/components/LoadingSpinner.svelte';
 
 	const STEPS = ['Game', 'Essentials', 'Review'];
 	const PHASES: [CreateJob['phase'], string][] = [
@@ -276,9 +276,9 @@
 <svelte:head><title>New server · GameFleet</title></svelte:head>
 
 <div class="mx-auto max-w-3xl pt-6">
-	<a href={resolve('/main')} class="meta mb-3 hover:text-ink"
-		><Icon name="arrow-left" size={14} />All servers</a
-	>
+	<a href={resolve('/main')} class="meta mb-3 hover:text-ink">
+		<Icon name="arrow-left" size={14} />All servers
+	</a>
 	<h1 class="mb-1 text-2xl font-semibold">New server</h1>
 
 	{#if !loggedIn()}
@@ -303,8 +303,10 @@
 						<span
 							class="grid h-6 w-6 place-items-center rounded-full border {index === step
 								? 'border-accent bg-accent-soft'
-								: 'border-line-2'}">{index + 1}</span
-						>{label}
+								: 'border-line-2'}"
+						>
+							{index + 1}
+						</span>{label}
 					</li>
 					{#if index < STEPS.length - 1}<li class="h-px w-8 bg-line-2"></li>{/if}
 				{/each}
@@ -314,10 +316,10 @@
 		{#if settings.servers_dir_problem}
 			<p class="notice tone-warn mb-4">
 				<Icon name="alert" size={16} class="mt-0.5 shrink-0" />
-				<span
-					>{settings.servers_dir_problem}
-					<a class="underline" href={resolve('/settings')}>Settings</a></span
-				>
+				<span>
+					{settings.servers_dir_problem}
+					<a class="underline" href={resolve('/settings')}>Settings</a>
+				</span>
 			</p>
 		{/if}
 
@@ -440,11 +442,11 @@
 														{/if}
 														<span class="min-w-0">
 															<span class="block truncate text-sm font-medium">{item.title}</span>
-															<span class="block truncate text-xs text-ink-3"
-																>{item.versions?.at(-1) ?? ''} · {(
+															<span class="block truncate text-xs text-ink-3">
+																{item.versions?.at(-1) ?? ''} · {(
 																	item.downloads ?? 0
-																).toLocaleString()} downloads</span
-															>
+																).toLocaleString()} downloads
+															</span>
 														</span>
 													</button>
 												</li>
@@ -537,15 +539,17 @@
 				{#if template.eula}
 					<label class="flex items-center gap-2 text-sm">
 						<input type="checkbox" class="h-4 w-4 shrink-0 accent-accent" bind:checked={eula} />
-						<span
-							>{template.eula.label}
+						<span>
+							{template.eula.label}
 							(<a
 								class="text-accent underline"
 								href={template.eula.url}
 								target="_blank"
-								rel="external noreferrer">read it</a
-							>)</span
-						>
+								rel="external noreferrer"
+							>
+								read it
+							</a>)
+						</span>
 					</label>
 				{/if}
 

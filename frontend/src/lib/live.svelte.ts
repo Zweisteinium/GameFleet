@@ -1,7 +1,7 @@
-import { api } from '$lib/api/ApiService';
-import { loggedIn } from '$lib/auth.svelte';
-import { ServerStatus, type HostStats } from '$lib/api/Api';
-import type { LiveServerInfo } from '$lib/api/types';
+import { api } from '#lib/api/ApiService.ts';
+import { loggedIn } from '#lib/auth.svelte.ts';
+import { ServerStatus, type HostStats } from '#lib/api/Api.ts';
+import type { LiveServerInfo } from '#lib/api/types.ts';
 
 const STORAGE_KEY = 'gamefleet:live';
 

@@ -1,17 +1,18 @@
 # Build stage
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Use exactly the pnpm version pinned in package.json ("packageManager") so Docker and local installs agree.
-RUN corepack enable && corepack install
+# Node 25 and later no longer bundle corepack, so it comes from npm.
+RUN npm install -g corepack@0.36.0 && corepack enable && corepack install
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm prepare
 RUN pnpm build
 
 # Runtime: the adapter-node server serves the app and proxies /api to BACKEND_URL (set by docker-compose.yml).
-FROM node:24-alpine AS node-server
+FROM node:26-alpine AS node-server
 
 WORKDIR /app
 COPY --from=build /app/build ./build

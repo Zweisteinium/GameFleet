@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
-	import { GameServerType, type DiscoveredContainer } from '$lib/api/Api';
-	import { api } from '$lib/api/ApiService';
-	import { GAME_LABELS, gameLabel } from '$lib/games';
+	import { apiError } from '#lib/errors.ts';
+	import { GameServerType, type DiscoveredContainer } from '#lib/api/Api.ts';
+	import { api } from '#lib/api/ApiService.ts';
+	import { GAME_LABELS, gameLabel } from '#lib/games.ts';
 	import Icon from './Icon.svelte';
 
 	interface Props {

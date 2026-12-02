@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { api } from '$lib/api/ApiService';
+	import { api } from '#lib/api/ApiService.ts';
 	import type {
 		ComposeInfo,
 		ComposeSetting,
 		ConfigInfo,
 		GameServerPublic,
 		SettingValue
-	} from '$lib/api/Api';
-	import { confirmDialog } from '$lib/confirm.svelte';
-	import { apiError } from '$lib/errors';
+	} from '#lib/api/Api.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
+	import { apiError } from '#lib/errors.ts';
 	import {
 		loadCompose,
 		loadConfig,
@@ -17,7 +17,7 @@
 		peekConfig,
 		rememberCompose,
 		rememberConfig
-	} from '$lib/serverFiles';
+	} from '#lib/serverFiles.ts';
 	import Icon from './Icon.svelte';
 	import SettingField from './SettingField.svelte';
 	import SettingsSkeleton from './SettingsSkeleton.svelte';
@@ -399,9 +399,9 @@
 		</div>
 		{#if dirty}
 			<div class="flex items-center gap-2">
-				<button class="btn-ghost btn-sm" onclick={() => (edits = {})} disabled={saving}
-					>Discard</button
-				>
+				<button class="btn-ghost btn-sm" onclick={() => (edits = {})} disabled={saving}>
+					Discard
+				</button>
 				<button class="btn-primary btn-sm" onclick={save} disabled={saving}>
 					<Icon name="save" size={14} />{saving ? 'Saving…' : `Save ${Object.keys(edits).length}`}
 				</button>
@@ -491,8 +491,9 @@
 												onclick={() => keepGameValue(e)}
 												disabled={busyDrift !== null || s.readonly != null}
 												title="Write the game's value into the compose file"
-												>Keep {shown(s.file_value)}</button
 											>
+												Keep {shown(s.file_value)}
+											</button>
 											<button
 												class="btn-outline btn-sm"
 												onclick={() => handOver(e)}
@@ -500,8 +501,9 @@
 												title={s.env_file
 													? `Set in ${s.env_file}; remove it there.`
 													: `Remove ${s.env} from the compose file; ${fileName} keeps the value`}
-												>Hand over to {fileName}</button
 											>
+												Hand over to {fileName}
+											</button>
 											<button class="btn-ghost btn-sm" onclick={() => ignore(e)}>Ignore</button>
 										</div>
 									</div>

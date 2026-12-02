@@ -1,5 +1,5 @@
-import { api } from '$lib/api/ApiService';
-import type { InviteInfo, LoginResult } from '$lib/api/Api';
+import { api } from '#lib/api/ApiService.ts';
+import type { InviteInfo, LoginResult } from '#lib/api/Api.ts';
 
 const TOKEN_KEY = 'gamefleet:token';
 

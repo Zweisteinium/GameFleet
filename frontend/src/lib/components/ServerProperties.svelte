@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { LiveServerInfo } from '$lib/api/types';
-	import { serverProperties, toneClass } from '$lib/gameinfo';
+	import type { LiveServerInfo } from '#lib/api/types.ts';
+	import { serverProperties, toneClass } from '#lib/gameinfo.ts';
 	import Icon from './Icon.svelte';
 
 	interface Props {

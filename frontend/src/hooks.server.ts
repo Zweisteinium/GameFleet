@@ -1,11 +1,10 @@
-import type { Handle, RequestEvent } from '@sveltejs/kit';
-import { env } from '$env/dynamic/private';
+import type { RequestEvent } from '@sveltejs/kit';
+import type { Handle } from '@sveltejs/kit/hooks';
+import { BACKEND_URL, TRUSTED_PROXIES } from '$app/env/private';
 import { BlockList, isIP } from 'node:net';
 
 // Paths served by the backend; the frontend proxies them so the browser needs no backend address.
 export const BACKEND_PATHS = ['/api/', '/swagger', '/openapi.json'];
-
-const BACKEND_URL = (env.BACKEND_URL || 'http://localhost:8000').replace(/\/$/, '');
 
 // Sent with every page and proxied response: no framing, no MIME sniffing, no referrer leakage.
 const SECURITY_HEADERS: Record<string, string> = {
@@ -18,7 +17,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 // Reverse proxies in front of this server (TRUSTED_PROXIES: addresses or CIDR ranges, comma-separated).
 // Their X-Forwarded-For names the browser; from anyone else the header is ignored and the connection counts.
 const TRUSTED = new BlockList();
-for (const entry of (env.TRUSTED_PROXIES ?? '').split(',')) {
+for (const entry of TRUSTED_PROXIES.split(',')) {
 	const [address, bits] = entry.trim().split('/');
 	const type = isIP(address) === 6 ? 'ipv6' : isIP(address) === 4 ? 'ipv4' : null;
 	if (!type) continue;

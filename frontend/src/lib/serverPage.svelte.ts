@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
-import type { GameServerPublic, HostStats } from '$lib/api/Api';
-import type { LiveServerInfo } from '$lib/api/types';
+import type { GameServerPublic, HostStats } from '#lib/api/Api.ts';
+import type { LiveServerInfo } from '#lib/api/types.ts';
 
 /** What the server layout shares with its tabs: the server, its live data and the power actions. */
 export interface ServerPage {

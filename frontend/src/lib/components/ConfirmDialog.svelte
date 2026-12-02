@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { pendingConfirm, answerConfirm } from '$lib/confirm.svelte';
+	import { pendingConfirm, answerConfirm } from '#lib/confirm.svelte.ts';
 	import Icon from './Icon.svelte';
 
 	const options = $derived(pendingConfirm.options);

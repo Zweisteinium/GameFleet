@@ -1,5 +1,5 @@
-import { api } from '$lib/api/ApiService';
-import type { ComposeInfo, ConfigInfo } from '$lib/api/Api';
+import { api } from '#lib/api/ApiService.ts';
+import type { ComposeInfo, ConfigInfo } from '#lib/api/Api.ts';
 
 /**
  * The compose and settings-file views of a server, shared by the Settings and Files tabs. The last answer

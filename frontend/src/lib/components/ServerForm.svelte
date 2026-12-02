@@ -1,13 +1,13 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api/ApiService';
+	import { api } from '#lib/api/ApiService.ts';
 	import {
 		GameServerType,
 		QueryProtocol,
 		type GameServerPublic,
 		type GameTypeInfo
-	} from '$lib/api/Api';
+	} from '#lib/api/Api.ts';
 	import Icon from './Icon.svelte';
 
 	interface Props {

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { serverPage } from '$lib/serverPage.svelte';
-	import Icon from '$lib/components/Icon.svelte';
+	import { serverPage } from '#lib/serverPage.svelte.ts';
+	import Icon from '#lib/components/Icon.svelte';
 
 	const ctx = serverPage();
 	const mods = $derived(ctx.liveInfo?.mods ?? []);
@@ -24,9 +24,9 @@
 	<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
 		<h2 class="section-title">
 			<Icon name="layers" size={16} class="text-ink-3" />Mods
-			<span class="text-sm font-normal text-ink-3"
-				>{query.trim() ? `${shown.length} of ${mods.length}` : mods.length}</span
-			>
+			<span class="text-sm font-normal text-ink-3">
+				{query.trim() ? `${shown.length} of ${mods.length}` : mods.length}
+			</span>
 		</h2>
 		<label class="relative w-full sm:w-72">
 			<span class="sr-only">Filter mods</span>

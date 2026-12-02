@@ -1,4 +1,4 @@
-import { GameServerType } from '$lib/api/Api';
+import { GameServerType } from '#lib/api/Api.ts';
 
 export const GAME_LABELS: Record<GameServerType, string> = {
 	[GameServerType.Minecraft]: 'Minecraft (Java)',

@@ -5,7 +5,9 @@ import svelte from 'eslint-plugin-svelte';
 import { defineConfig, includeIgnoreFile } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
-import svelteConfig from './svelte.config.js';
+import { loadConfig } from '@sveltejs/load-config';
+
+const svelteConfig = (await loadConfig('./', { traverse: false }))?.config;
 
 // The repository's .gitignore lives one level up; its patterns (node_modules, .svelte-kit, build) apply here too.
 const gitignorePath = fileURLToPath(new URL('../.gitignore', import.meta.url));

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { api } from '$lib/api/ApiService';
-	import type { SecurityInfo } from '$lib/api/Api';
-	import { logoutEverywhere, session } from '$lib/auth.svelte';
-	import { confirmDialog } from '$lib/confirm.svelte';
+	import { api } from '#lib/api/ApiService.ts';
+	import type { SecurityInfo } from '#lib/api/Api.ts';
+	import { logoutEverywhere, session } from '#lib/auth.svelte.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
 	import CodeInput from './CodeInput.svelte';
 	import Icon from './Icon.svelte';
 	import KnownUser from './KnownUser.svelte';
@@ -56,7 +56,7 @@
 		if (!go) return;
 		try {
 			await logoutEverywhere();
-			goto(resolve('/login'), { replaceState: true });
+			goto(resolve('/login'), { replace: true });
 		} catch (err) {
 			error = apiError(err, 'Could not end the sessions.');
 		}
@@ -79,9 +79,9 @@
 			<dt class="text-ink-2">Two-factor</dt>
 			<dd>
 				{#if info.totp_enabled}
-					<span class="inline-flex items-center gap-1.5 text-ok"
-						><Icon name="check" size={14} />Authenticator app</span
-					>
+					<span class="inline-flex items-center gap-1.5 text-ok">
+						<Icon name="check" size={14} />Authenticator app
+					</span>
 				{:else}
 					<span class="text-warn">Not set up; the next sign-in sets it up</span>
 				{/if}
@@ -106,14 +106,16 @@
 				<p class="label">Code from your authenticator app</p>
 				<CodeInput bind:value={code} id="renew-code" disabled={busy} autofocus />
 				<div class="flex gap-2">
-					<button class="btn-primary btn-sm" type="submit" disabled={busy || code.length < 6}
-						>{busy ? 'Creating…' : 'Create new codes'}</button
-					>
+					<button class="btn-primary btn-sm" type="submit" disabled={busy || code.length < 6}>
+						{busy ? 'Creating…' : 'Create new codes'}
+					</button>
 					<button
 						class="btn-ghost btn-sm"
 						type="button"
-						onclick={() => ((renewing = false), (code = ''))}>Cancel</button
+						onclick={() => ((renewing = false), (code = ''))}
 					>
+						Cancel
+					</button>
 				</div>
 			</form>
 		{/if}
@@ -129,9 +131,9 @@
 			</button>
 		</div>
 		<p class="hint">
-			Lost the authenticator and the recovery codes? On the host, <code class="font-mono"
-				>make reset-2fa U={session.username}</code
-			>
+			Lost the authenticator and the recovery codes? On the host, <code class="font-mono">
+				make reset-2fa U={session.username}
+			</code>
 			removes it; the next sign-in sets up a new one. New users:
 			<code class="font-mono">make invite U=name</code>.
 		</p>

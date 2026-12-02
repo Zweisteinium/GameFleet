@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { LiveServerInfo } from '$lib/api/types';
+	import type { LiveServerInfo } from '#lib/api/types.ts';
 	import Icon from './Icon.svelte';
 
 	interface Props {

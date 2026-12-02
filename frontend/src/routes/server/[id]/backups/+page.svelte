@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { serverPage } from '$lib/serverPage.svelte';
-	import BackupPanel from '$lib/components/BackupPanel.svelte';
+	import { serverPage } from '#lib/serverPage.svelte.ts';
+	import BackupPanel from '#lib/components/BackupPanel.svelte';
 
 	const ctx = serverPage();
 </script>

@@ -3,8 +3,8 @@
  * with the same structure (overview tiles, property chips, capabilities) even though each publishes
  * different fields.
  */
-import { GameServerType, type HostStats } from '$lib/api/Api';
-import type { LiveServerInfo } from '$lib/api/types';
+import { GameServerType, type HostStats } from '#lib/api/Api.ts';
+import type { LiveServerInfo } from '#lib/api/types.ts';
 
 export type Tone = 'neutral' | 'accent' | 'success' | 'danger' | 'warning';
 

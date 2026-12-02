@@ -1,6 +1,6 @@
 <script lang="ts">
 	import MinecraftMOTD from './MinecraftMOTD.svelte';
-	import { applyCode, clearCodes, type Edit } from '$lib/motd';
+	import { applyCode, clearCodes, type Edit } from '#lib/motd.ts';
 
 	interface Props {
 		id: string;
@@ -88,8 +88,10 @@
 				title="{name} §{code}"
 				aria-label="{name} §{code}"
 				onmousedown={(e) => e.preventDefault()}
-				onclick={() => run((t, a, b) => applyCode(t, a, b, code))}>{letter}</button
+				onclick={() => run((t, a, b) => applyCode(t, a, b, code))}
 			>
+				{letter}
+			</button>
 		{/each}
 		<span class="mx-1 h-4 w-px bg-line"></span>
 		<button
@@ -97,15 +99,19 @@
 			class="btn-ghost h-5 px-1.5 text-[11px]"
 			title="Reset §r: plain text from here, or for the selection"
 			onmousedown={(e) => e.preventDefault()}
-			onclick={() => run((t, a, b) => applyCode(t, a, b, 'r'))}>Reset</button
+			onclick={() => run((t, a, b) => applyCode(t, a, b, 'r'))}
 		>
+			Reset
+		</button>
 		<button
 			type="button"
 			class="btn-ghost h-5 px-1.5 text-[11px]"
 			title="Remove all codes from the selection, or from the whole text"
 			onmousedown={(e) => e.preventDefault()}
-			onclick={() => run(clearCodes)}>Clear</button
+			onclick={() => run(clearCodes)}
 		>
+			Clear
+		</button>
 	</div>
 {/if}
 <textarea

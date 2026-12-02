@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { FileProblem } from '$lib/api/Api';
-	import { HIGHLIGHT_LIMIT, LINE_COMMENT, highlight, type Language } from '$lib/highlight';
+	import type { FileProblem } from '#lib/api/Api.ts';
+	import { HIGHLIGHT_LIMIT, LINE_COMMENT, highlight, type Language } from '#lib/highlight.ts';
 
 	interface Props {
 		value: string;
@@ -252,9 +252,9 @@
 		}}
 		onblur={() => (focused = false)}></textarea>
 	{#if value.length > HIGHLIGHT_LIMIT}
-		<span class="hint absolute top-2 right-4 rounded bg-surface-1 px-1.5"
-			>Large file: no colours</span
-		>
+		<span class="hint absolute top-2 right-4 rounded bg-surface-1 px-1.5">
+			Large file: no colours
+		</span>
 	{/if}
 </div>
 

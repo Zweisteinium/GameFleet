@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { LoginResult } from '$lib/api/Api';
+	import type { LoginResult } from '#lib/api/Api.ts';
 	import CodeInput from './CodeInput.svelte';
 	import QrCode from './QrCode.svelte';
 

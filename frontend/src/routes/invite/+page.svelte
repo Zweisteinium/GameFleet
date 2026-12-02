@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import type { InviteInfo, LoginResult } from '$lib/api/Api';
-	import { acceptInvite, getInvite, secondFactor, signIn } from '$lib/auth.svelte';
-	import AuthenticatorSetup from '$lib/components/AuthenticatorSetup.svelte';
-	import AuthHeader from '$lib/components/AuthHeader.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import KnownUser from '$lib/components/KnownUser.svelte';
-	import RecoveryStep from '$lib/components/RecoveryStep.svelte';
+	import type { InviteInfo, LoginResult } from '#lib/api/Api.ts';
+	import { acceptInvite, getInvite, secondFactor, signIn } from '#lib/auth.svelte.ts';
+	import AuthenticatorSetup from '#lib/components/AuthenticatorSetup.svelte';
+	import AuthHeader from '#lib/components/AuthHeader.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import KnownUser from '#lib/components/KnownUser.svelte';
+	import RecoveryStep from '#lib/components/RecoveryStep.svelte';
 
 	/** checking → password → enroll → recovery; gone for a link that cannot be used, offline to retry. */
 	type Step = 'checking' | 'gone' | 'offline' | 'password' | 'enroll' | 'recovery';
@@ -49,12 +49,10 @@
 		}
 		// The token travels after '#', so browsers never send it to a server. Once the link proved valid it
 		// leaves the address bar and the history; it keeps working until the account is set up. Only now:
-		// the router refuses replaceState while the page is still being set up.
-		try {
-			replaceState(resolve('/invite'), {});
-		} catch {
+		// the router refuses to change the address while the page is still being set up.
+		goto(resolve('/invite'), { shallow: true, replace: true }).catch(() => {
 			// The address keeps the token; harmless, it only works until the account is set up.
-		}
+		});
 	}
 
 	onMount(() => {
@@ -110,7 +108,7 @@
 	function finish() {
 		if (!done) return;
 		signIn(done);
-		goto(resolve('/main'), { replaceState: true });
+		goto(resolve('/main'), { replace: true });
 	}
 
 	const until = $derived(

@@ -1,4 +1,4 @@
-import { checkSession } from '$lib/auth.svelte';
+import { checkSession } from '#lib/auth.svelte.ts';
 
 // Static SPA: everything renders in the browser, and no page renders before the session is known.
 export const ssr = false;

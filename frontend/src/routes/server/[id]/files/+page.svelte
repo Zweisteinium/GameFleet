@@ -1,19 +1,19 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { goto, beforeNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { api } from '$lib/api/ApiService';
-	import type { ComposeInfo, ConfigInfo, FileProblem } from '$lib/api/Api';
-	import { formatBytes } from '$lib/gameinfo';
-	import { confirmDialog } from '$lib/confirm.svelte';
-	import { serverPage } from '$lib/serverPage.svelte';
-	import { LANGUAGE_LABEL, LINE_COMMENT, languageOf, type Language } from '$lib/highlight';
-	import { loadCompose, loadConfig, peekCompose, peekConfig } from '$lib/serverFiles';
-	import CodeEditor from '$lib/components/CodeEditor.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { api } from '#lib/api/ApiService.ts';
+	import type { ComposeInfo, ConfigInfo, FileProblem } from '#lib/api/Api.ts';
+	import { formatBytes } from '#lib/gameinfo.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
+	import { serverPage } from '#lib/serverPage.svelte.ts';
+	import { LANGUAGE_LABEL, LINE_COMMENT, languageOf, type Language } from '#lib/highlight.ts';
+	import { loadCompose, loadConfig, peekCompose, peekConfig } from '#lib/serverFiles.ts';
+	import CodeEditor from '#lib/components/CodeEditor.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 
 	const COMPOSE = 'compose';
 	const CHECK_DELAY_MS = 400;
@@ -139,7 +139,7 @@
 	function pick(entry: Entry) {
 		const path = resolve('/server/[id]/files', { id: server.id });
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, plus the query
-		goto(`${path}?file=${encodeURIComponent(entry.id)}`, { keepFocus: true, noScroll: true });
+		goto(`${path}?file=${encodeURIComponent(entry.id)}`, { reset: false });
 	}
 
 	async function save() {
@@ -344,8 +344,10 @@
 					Keys set in the compose file are rewritten by the image on every start; change those under
 					<a
 						class="text-accent hover:underline"
-						href={resolve('/server/[id]/settings', { id: server.id })}>Settings</a
-					>.
+						href={resolve('/server/[id]/settings', { id: server.id })}
+					>
+						Settings
+					</a>.
 				</p>
 			{/if}
 
@@ -367,9 +369,9 @@
 					{#if !checked}
 						<span>No check for this file type</span>
 					{:else if problems.length === 0}
-						<span class="inline-flex items-center gap-1.5"
-							><Icon name="check" size={13} />No problems found</span
-						>
+						<span class="inline-flex items-center gap-1.5">
+							<Icon name="check" size={13} />No problems found
+						</span>
 					{:else}
 						<button
 							class="inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline {errors.length
@@ -389,9 +391,9 @@
 					{/if}
 				</div>
 				<div class="flex items-center gap-3 font-mono">
-					<span class="hidden font-sans xl:inline"
-						>Tab indents{LINE_COMMENT[open.entry.language] ? ' · Ctrl+/ comments' : ''} · Ctrl+S saves</span
-					>
+					<span class="hidden font-sans xl:inline">
+						Tab indents{LINE_COMMENT[open.entry.language] ? ' · Ctrl+/ comments' : ''} · Ctrl+S saves
+					</span>
 					<span>Ln {caret.line}, Col {caret.column}</span>
 					<span>{LANGUAGE_LABEL[open.entry.language]}</span>
 				</div>

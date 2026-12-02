@@ -1,21 +1,21 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { api } from '$lib/api/ApiService';
-	import { ServerStatus, type DiscoveredContainer, type GameServerPublic } from '$lib/api/Api';
-	import { gameLabel } from '$lib/games';
-	import { live, restoreLive, refreshServers } from '$lib/live.svelte';
-	import { loggedIn } from '$lib/auth.svelte';
-	import { loadPref, savePref } from '$lib/prefs';
-	import ServerCard from '$lib/components/ServerCard.svelte';
-	import ServerForm from '$lib/components/ServerForm.svelte';
-	import DiscoveredContainers from '$lib/components/DiscoveredContainers.svelte';
-	import LoadingSpinner from '$lib/components/LoadingSpinner.svelte';
-	import StatCard from '$lib/components/StatCard.svelte';
-	import Toolbar, { type ToolbarState } from '$lib/components/Toolbar.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import Icon from '$lib/components/Icon.svelte';
+	import { api } from '#lib/api/ApiService.ts';
+	import { ServerStatus, type DiscoveredContainer, type GameServerPublic } from '#lib/api/Api.ts';
+	import { gameLabel } from '#lib/games.ts';
+	import { live, restoreLive, refreshServers } from '#lib/live.svelte.ts';
+	import { loggedIn } from '#lib/auth.svelte.ts';
+	import { loadPref, savePref } from '#lib/prefs.ts';
+	import ServerCard from '#lib/components/ServerCard.svelte';
+	import ServerForm from '#lib/components/ServerForm.svelte';
+	import DiscoveredContainers from '#lib/components/DiscoveredContainers.svelte';
+	import LoadingSpinner from '#lib/components/LoadingSpinner.svelte';
+	import StatCard from '#lib/components/StatCard.svelte';
+	import Toolbar, { type ToolbarState } from '#lib/components/Toolbar.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 
 	const REFRESH_INTERVAL_MS = 30000;
 	const DEFAULT_TOOLBAR: ToolbarState = {

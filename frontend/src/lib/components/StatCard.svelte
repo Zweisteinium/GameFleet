@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import { toneClass, type Tone } from '$lib/gameinfo';
+	import { toneClass, type Tone } from '#lib/gameinfo.ts';
 
 	interface Props {
 		icon: string;

@@ -1,14 +1,19 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { isMinecraft } from '$lib/games';
-	import { capabilities, overviewTiles, playerInitial, playersEmptyMessage } from '$lib/gameinfo';
-	import { serverPage } from '$lib/serverPage.svelte';
-	import StatCard from '$lib/components/StatCard.svelte';
-	import MinecraftMOTD from '$lib/components/MinecraftMOTD.svelte';
-	import GameDetails from '$lib/components/GameDetails.svelte';
-	import PlayersBar from '$lib/components/PlayersBar.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { isMinecraft } from '#lib/games.ts';
+	import {
+		capabilities,
+		overviewTiles,
+		playerInitial,
+		playersEmptyMessage
+	} from '#lib/gameinfo.ts';
+	import { serverPage } from '#lib/serverPage.svelte.ts';
+	import StatCard from '#lib/components/StatCard.svelte';
+	import MinecraftMOTD from '#lib/components/MinecraftMOTD.svelte';
+	import GameDetails from '#lib/components/GameDetails.svelte';
+	import PlayersBar from '#lib/components/PlayersBar.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 
 	const ctx = serverPage();
 	const server = $derived(ctx.server);
@@ -65,8 +70,9 @@
 			<div class="flex items-center gap-3 px-4 py-3">
 				<span
 					class="pill tone-accent grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-control)] px-0"
-					><Icon name="users" size={17} /></span
 				>
+					<Icon name="users" size={17} />
+				</span>
 				<div class="min-w-0 flex-1">
 					<p class="caption">Players</p>
 					{#if liveInfo.players_online != null}
@@ -121,9 +127,9 @@
 				<h3 class="section-title mb-4">
 					<Icon name="users" size={16} class="text-ink-3" />
 					Players online
-					{#if liveInfo.player_list?.length}<span class="text-sm font-normal text-ink-3"
-							>({liveInfo.player_list.length})</span
-						>{/if}
+					{#if liveInfo.player_list?.length}<span class="text-sm font-normal text-ink-3">
+							({liveInfo.player_list.length})
+						</span>{/if}
 				</h3>
 				{#if liveInfo.player_list && liveInfo.player_list.length > 0}
 					<ul class="max-h-80 space-y-1.5 overflow-y-auto pr-1">
@@ -153,12 +159,12 @@
 			>
 				<Icon name="layers" size={16} class="text-ink-3" />
 				<span class="text-sm font-medium">{liveInfo.mods.length} mods</span>
-				<span class="min-w-0 flex-1 truncate text-sm text-ink-3"
-					>{liveInfo.mods
+				<span class="min-w-0 flex-1 truncate text-sm text-ink-3">
+					{liveInfo.mods
 						.slice(0, 6)
 						.map((m: { name?: string | null; id?: string | null }) => m.name || m.id)
-						.join(', ')}{liveInfo.mods.length > 6 ? ', …' : ''}</span
-				>
+						.join(', ')}{liveInfo.mods.length > 6 ? ', …' : ''}
+				</span>
 				<Icon name="chevron-right" size={15} class="text-ink-3" />
 			</a>
 		{/if}

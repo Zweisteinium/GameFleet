@@ -2,14 +2,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import type { LoginResult } from '$lib/api/Api';
-	import { login, loggedIn, secondFactor, signIn } from '$lib/auth.svelte';
-	import AuthenticatorSetup from '$lib/components/AuthenticatorSetup.svelte';
-	import AuthHeader from '$lib/components/AuthHeader.svelte';
-	import CodeInput from '$lib/components/CodeInput.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import KnownUser from '$lib/components/KnownUser.svelte';
-	import RecoveryStep from '$lib/components/RecoveryStep.svelte';
+	import type { LoginResult } from '#lib/api/Api.ts';
+	import { login, loggedIn, secondFactor, signIn } from '#lib/auth.svelte.ts';
+	import AuthenticatorSetup from '#lib/components/AuthenticatorSetup.svelte';
+	import AuthHeader from '#lib/components/AuthHeader.svelte';
+	import CodeInput from '#lib/components/CodeInput.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import KnownUser from '#lib/components/KnownUser.svelte';
+	import RecoveryStep from '#lib/components/RecoveryStep.svelte';
 
 	/** password → code (authenticator set up) or enroll (set one up) → recovery (after enrolling). */
 	type Step = 'password' | 'code' | 'enroll' | 'recovery';
@@ -25,7 +25,7 @@
 	let busy = $state(false);
 
 	$effect(() => {
-		if (loggedIn()) goto(resolve('/main'), { replaceState: true });
+		if (loggedIn()) goto(resolve('/main'), { replace: true });
 	});
 
 	function problem(err: unknown, wrong: string): string {
@@ -42,7 +42,7 @@
 		// `next` is a same-origin path the layout put there; anything else falls back to the dashboard.
 		const target = next && next.startsWith('/') && !next.startsWith('//') ? next : resolve('/main');
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- already a resolved in-app path
-		goto(target, { replaceState: true });
+		goto(target, { replace: true }).catch(() => goto(resolve('/main'), { replace: true }));
 	}
 
 	function restart(message: string) {
@@ -185,9 +185,9 @@
 				{busy ? 'Signing in…' : 'Sign in'}
 			</button>
 			<div class="mt-3 flex items-center justify-between">
-				<button type="button" class="btn-ghost btn-sm" onclick={() => restart('')} disabled={busy}
-					>Back</button
-				>
+				<button type="button" class="btn-ghost btn-sm" onclick={() => restart('')} disabled={busy}>
+					Back
+				</button>
 				<button type="button" class="btn-ghost btn-sm" onclick={toggleRecovery} disabled={busy}>
 					{useRecovery ? 'Use the authenticator app' : 'Use a recovery code'}
 				</button>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ServerStatus } from '$lib/api/Api';
+	import type { ServerStatus } from '#lib/api/Api.ts';
 
 	interface Props {
 		status: ServerStatus;

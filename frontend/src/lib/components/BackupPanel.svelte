@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { onDestroy } from 'svelte';
-	import { api } from '$lib/api/ApiService';
-	import { session } from '$lib/auth.svelte';
-	import type { Backup, BackupInfo, BackupJob, GameServerPublic } from '$lib/api/Api';
-	import { formatBytes } from '$lib/gameinfo';
+	import { api } from '#lib/api/ApiService.ts';
+	import { session } from '#lib/auth.svelte.ts';
+	import type { Backup, BackupInfo, BackupJob, GameServerPublic } from '#lib/api/Api.ts';
+	import { formatBytes } from '#lib/gameinfo.ts';
 	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
 	import Skeleton from './Skeleton.svelte';

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { serverPage } from '$lib/serverPage.svelte';
-	import { peekCompose, prefetchServerFiles } from '$lib/serverFiles';
-	import ServerSettings from '$lib/components/ServerSettings.svelte';
-	import SettingsPanel from '$lib/components/SettingsPanel.svelte';
+	import { serverPage } from '#lib/serverPage.svelte.ts';
+	import { peekCompose, prefetchServerFiles } from '#lib/serverFiles.ts';
+	import ServerSettings from '#lib/components/ServerSettings.svelte';
+	import SettingsPanel from '#lib/components/SettingsPanel.svelte';
 
 	const ctx = serverPage();
 	// Both views load at once (the panels pick up these requests), not one after the other.

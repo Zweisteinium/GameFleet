@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api/ApiService';
-	import type { SettingsView } from '$lib/api/Api';
-	import { loggedIn, session } from '$lib/auth.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import LoadingSpinner from '$lib/components/LoadingSpinner.svelte';
-	import SecurityPanel from '$lib/components/SecurityPanel.svelte';
+	import { api } from '#lib/api/ApiService.ts';
+	import type { SettingsView } from '#lib/api/Api.ts';
+	import { loggedIn, session } from '#lib/auth.svelte.ts';
+	import Icon from '#lib/components/Icon.svelte';
+	import LoadingSpinner from '#lib/components/LoadingSpinner.svelte';
+	import SecurityPanel from '#lib/components/SecurityPanel.svelte';
 
 	let settings = $state<SettingsView | null>(null);
 	let cpuLimit = $state<number | null>(null);
@@ -82,9 +82,9 @@
 					/>
 					<p class="hint mt-1.5">
 						New servers go to <code class="font-mono">folder/game/name/</code>, e.g.
-						<code class="font-mono"
-							>{settings.servers_dir || '/srv/gameservers'}/minecraft/skyblock/</code
-						>
+						<code class="font-mono">
+							{settings.servers_dir || '/srv/gameservers'}/minecraft/skyblock/
+						</code>
 					</p>
 				</div>
 				{#if settings.servers_dir_problem}
@@ -205,13 +205,13 @@
 			</section>
 
 			<div class="flex items-center justify-end gap-3">
-				{#if error}<span class="notice tone-bad"
-						><Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}</span
-					>{/if}
+				{#if error}<span class="notice tone-bad">
+						<Icon name="alert" size={16} class="mt-0.5 shrink-0" />{error}
+					</span>{/if}
 				{#if saved}<span class="meta"><Icon name="check" size={14} />Saved</span>{/if}
-				<button class="btn-primary" type="submit" disabled={saving}
-					>{saving ? 'Saving…' : 'Save'}</button
-				>
+				<button class="btn-primary" type="submit" disabled={saving}>
+					{saving ? 'Saving…' : 'Save'}
+				</button>
 			</div>
 		</form>
 	{/if}

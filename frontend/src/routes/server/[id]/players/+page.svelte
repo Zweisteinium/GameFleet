@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { api } from '$lib/api/ApiService';
-	import type { PlayerEntry, PlayerLists } from '$lib/api/Api';
-	import { confirmDialog } from '$lib/confirm.svelte';
-	import { apiError } from '$lib/errors';
-	import { serverPage } from '$lib/serverPage.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
+	import { api } from '#lib/api/ApiService.ts';
+	import type { PlayerEntry, PlayerLists } from '#lib/api/Api.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
+	import { apiError } from '#lib/errors.ts';
+	import { serverPage } from '#lib/serverPage.svelte.ts';
+	import Icon from '#lib/components/Icon.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 
 	type ListName = 'whitelist' | 'ops' | 'banned';
 
@@ -114,12 +114,14 @@
 		{#if lists?.whitelist_enabled === false}
 			<p class="notice tone-warn mt-4">
 				<Icon name="alert" size={16} class="mt-0.5 shrink-0" />
-				<span
-					>The whitelist is off, so anyone can join. Turn it on under <a
+				<span>
+					The whitelist is off, so anyone can join. Turn it on under <a
 						class="underline"
-						href={resolve('/server/[id]/settings', { id: server.id })}>Settings</a
-					>.</span
-				>
+						href={resolve('/server/[id]/settings', { id: server.id })}
+					>
+						Settings
+					</a>.
+				</span>
 			</p>
 		{/if}
 		{#each lists?.warnings ?? [] as warning (warning)}

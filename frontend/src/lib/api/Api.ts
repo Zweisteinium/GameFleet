@@ -1951,7 +1951,7 @@ export class HttpClient<SecurityDataType = unknown> {
 
 /**
  * @title Game Server Dashboard API
- * @version 2.6.0
+ * @version 2.6.1
  *
  * API for managing and monitoring game servers
  */

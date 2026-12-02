@@ -2,11 +2,11 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import Logo from '$lib/components/Logo.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import { session, loggedIn, logout } from '$lib/auth.svelte';
+	import ThemeToggle from '#lib/components/ThemeToggle.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Logo from '#lib/components/Logo.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { session, loggedIn, logout } from '#lib/auth.svelte.ts';
 
 	let { children } = $props();
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { GameServerType } from '$lib/api/Api';
-	import { gameArtUrl, gameLabel, hasIconArt } from '$lib/games';
+	import type { GameServerType } from '#lib/api/Api.ts';
+	import { gameArtUrl, gameLabel, hasIconArt } from '#lib/games.ts';
 
 	interface Props {
 		game: GameServerType;

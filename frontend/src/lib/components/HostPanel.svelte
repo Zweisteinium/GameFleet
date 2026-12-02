@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
-	import type { GameServerPublic, HostStats } from '$lib/api/Api';
-	import { formatBytes, formatUptime, hostStateLabel, hostTone, toneClass } from '$lib/gameinfo';
+	import { apiError } from '#lib/errors.ts';
+	import type { GameServerPublic, HostStats } from '#lib/api/Api.ts';
+	import { formatBytes, formatUptime, hostStateLabel, hostTone, toneClass } from '#lib/gameinfo.ts';
 	import Icon from './Icon.svelte';
 	import Skeleton from './Skeleton.svelte';
-	import { confirmDialog } from '$lib/confirm.svelte';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
 
 	type PowerAction = 'start' | 'stop' | 'restart';
 

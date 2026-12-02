@@ -1,32 +1,32 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { page } from '$app/state';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, type Snippet } from 'svelte';
-	import { api } from '$lib/api/ApiService';
-	import type { GameServerPublic, HostStats, PowerConflictDetail } from '$lib/api/Api';
-	import { gameArtUrl, gameLabel } from '$lib/games';
-	import { setServerPage } from '$lib/serverPage.svelte';
-	import { prefetchServerFiles } from '$lib/serverFiles';
+	import { api } from '#lib/api/ApiService.ts';
+	import type { GameServerPublic, HostStats, PowerConflictDetail } from '#lib/api/Api.ts';
+	import { gameArtUrl, gameLabel } from '#lib/games.ts';
+	import { setServerPage } from '#lib/serverPage.svelte.ts';
+	import { prefetchServerFiles } from '#lib/serverFiles.ts';
 	import {
 		live,
 		restoreLive,
 		refreshServer,
 		refreshHostStats,
 		forgetServer
-	} from '$lib/live.svelte';
-	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import LoadingSpinner from '$lib/components/LoadingSpinner.svelte';
-	import ServerForm from '$lib/components/ServerForm.svelte';
-	import ServerProperties from '$lib/components/ServerProperties.svelte';
-	import HostPanel from '$lib/components/HostPanel.svelte';
-	import { loggedIn } from '$lib/auth.svelte';
-	import { confirmDialog } from '$lib/confirm.svelte';
-	import GameArt from '$lib/components/GameArt.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import Icon from '$lib/components/Icon.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
+	} from '#lib/live.svelte.ts';
+	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import LoadingSpinner from '#lib/components/LoadingSpinner.svelte';
+	import ServerForm from '#lib/components/ServerForm.svelte';
+	import ServerProperties from '#lib/components/ServerProperties.svelte';
+	import HostPanel from '#lib/components/HostPanel.svelte';
+	import { loggedIn } from '#lib/auth.svelte.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
+	import GameArt from '#lib/components/GameArt.svelte';
+	import Modal from '#lib/components/Modal.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -101,7 +101,7 @@
 			prefetchServerFiles(serverId);
 	}
 
-	// The tabs keep the scroll position (data-sveltekit-noscroll), but a new tab often renders shorter at first
+	// The tabs keep the scroll position (data-sveltekit-reset), but a new tab often renders shorter at first
 	// (a skeleton, or nothing while it loads) and the browser then pulls the page up. Hold the tab area tall
 	// enough to keep the position; the hold shrinks as the page is scrolled up and is moot once the tab is
 	// taller by itself.
@@ -319,9 +319,9 @@
 						<p class="caption flex items-center gap-2">
 							{gameLabel(server.game)}
 							{#if isLocal}
-								<span class="pill tone-neutral h-5 px-1.5 text-[11px] normal-case"
-									><Icon name="box" size={11} />Docker</span
-								>
+								<span class="pill tone-neutral h-5 px-1.5 text-[11px] normal-case">
+									<Icon name="box" size={11} />Docker
+								</span>
 							{/if}
 						</p>
 						<h1 class="mt-1 text-2xl font-semibold">{server.name}</h1>
@@ -331,15 +331,15 @@
 							<p class="mt-1 truncate text-sm text-ink-2">“{liveInfo.server_name}”</p>
 						{/if}
 						<div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-							<span class="meta font-mono"
-								><Icon name="globe" size={14} />{server.address}:{server.port}</span
-							>
-							{#if server.query_port}<span class="meta"
-									><Icon name="hash" size={14} />query {server.query_port}</span
-								>{/if}
-							{#if server.has_rcon}<span class="meta"
-									><Icon name="key" size={14} />RCON {server.rcon_port ?? 'default'}</span
-								>{/if}
+							<span class="meta font-mono">
+								<Icon name="globe" size={14} />{server.address}:{server.port}
+							</span>
+							{#if server.query_port}<span class="meta">
+									<Icon name="hash" size={14} />query {server.query_port}
+								</span>{/if}
+							{#if server.has_rcon}<span class="meta">
+									<Icon name="key" size={14} />RCON {server.rcon_port ?? 'default'}
+								</span>{/if}
 						</div>
 						{#if server.modpack_name}
 							<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -354,8 +354,9 @@
 									<Icon name="puzzle" size={16} class="text-ink-3" />
 								{/if}
 								<span class="font-medium">{server.modpack_name}</span>
-								{#if server.modpack_version}<span class="text-ink-3">{server.modpack_version}</span
-									>{/if}
+								{#if server.modpack_version}<span class="text-ink-3">
+										{server.modpack_version}
+									</span>{/if}
 								<!-- Only web links: a javascript: URL stored in the database would run on click. -->
 								{#if server.modpack_url && /^https?:\/\//i.test(server.modpack_url)}
 									<a
@@ -393,12 +394,12 @@
 							<Icon name="refresh" size={15} class={refreshing ? 'animate-spin' : ''} />Refresh
 						</button>
 						{#if loggedIn()}
-							<button class="btn-outline" onclick={() => (editing = true)}
-								><Icon name="pencil" size={15} />Edit</button
-							>
-							<button class="btn-danger" onclick={deleteServer} disabled={deleting}
-								><Icon name="trash" size={15} />{deleting ? 'Removing…' : 'Remove'}</button
-							>
+							<button class="btn-outline" onclick={() => (editing = true)}>
+								<Icon name="pencil" size={15} />Edit
+							</button>
+							<button class="btn-danger" onclick={deleteServer} disabled={deleting}>
+								<Icon name="trash" size={15} />{deleting ? 'Removing…' : 'Remove'}
+							</button>
 						{/if}
 					</div>
 				</div>
@@ -426,7 +427,7 @@
 							? 'border-accent text-ink'
 							: 'border-transparent text-ink-2 hover:text-ink'}"
 						aria-current={activeTab === tab.route ? 'page' : undefined}
-						data-sveltekit-noscroll
+						data-sveltekit-reset="false"
 						onpointerenter={() => prefetchTab(tab.route)}
 						onfocus={() => prefetchTab(tab.route)}
 					>

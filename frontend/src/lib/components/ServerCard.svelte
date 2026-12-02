@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { ServerStatus, type GameServerPublic, type HostStats } from '$lib/api/Api';
-	import type { LiveServerInfo } from '$lib/api/types';
+	import { ServerStatus, type GameServerPublic, type HostStats } from '#lib/api/Api.ts';
+	import type { LiveServerInfo } from '#lib/api/types.ts';
 	import { resolve } from '$app/paths';
-	import { gameLabel } from '$lib/games';
-	import { formatBytes, hostStateLabel } from '$lib/gameinfo';
+	import { gameLabel } from '#lib/games.ts';
+	import { formatBytes, hostStateLabel } from '#lib/gameinfo.ts';
 	import StatusBadge from './StatusBadge.svelte';
 	import GameArt from './GameArt.svelte';
 	import PlayersBar from './PlayersBar.svelte';
 	import Skeleton from './Skeleton.svelte';
 	import Icon from './Icon.svelte';
-	import { session, loggedIn } from '$lib/auth.svelte';
+	import { session, loggedIn } from '#lib/auth.svelte.ts';
 
 	interface Props {
 		server: GameServerPublic;

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { apiError } from '$lib/errors';
+	import { apiError } from '#lib/errors.ts';
 	import { untrack } from 'svelte';
-	import { api } from '$lib/api/ApiService';
-	import type { ConfigInfo, GameServerPublic, SettingValue } from '$lib/api/Api';
-	import { confirmDialog } from '$lib/confirm.svelte';
-	import { loadConfig, peekConfig, rememberConfig } from '$lib/serverFiles';
+	import { api } from '#lib/api/ApiService.ts';
+	import type { ConfigInfo, GameServerPublic, SettingValue } from '#lib/api/Api.ts';
+	import { confirmDialog } from '#lib/confirm.svelte.ts';
+	import { loadConfig, peekConfig, rememberConfig } from '#lib/serverFiles.ts';
 	import Icon from './Icon.svelte';
 	import SettingField from './SettingField.svelte';
 	import SettingsSkeleton from './SettingsSkeleton.svelte';
@@ -110,9 +110,9 @@
 		</h2>
 		{#if info?.supported && dirty && !stoppedOnly}
 			<div class="flex items-center gap-2">
-				<button class="btn-ghost btn-sm" onclick={() => (edits = {})} disabled={saving}
-					>Discard</button
-				>
+				<button class="btn-ghost btn-sm" onclick={() => (edits = {})} disabled={saving}>
+					Discard
+				</button>
 				<button class="btn-primary btn-sm" onclick={save} disabled={saving}>
 					<Icon name="save" size={14} />{saving ? 'Saving…' : `Save ${Object.keys(edits).length}`}
 				</button>

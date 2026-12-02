@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { GameServerType } from '$lib/api/Api';
-	import { gameLabel } from '$lib/games';
+	import type { GameServerType } from '#lib/api/Api.ts';
+	import { gameLabel } from '#lib/games.ts';
 	import Icon from './Icon.svelte';
 
 	export type SortKey = 'name' | 'game' | 'status' | 'players' | 'latency';
